@@ -103,8 +103,8 @@ class JetStreamServer:
         self.engine = OpenVSQAVideoEngine(vsqa_mod, dit_ops_mod)
         # Lazy-loaded on first TurboDiffusion-14B live race (0s added to normal cold start!)
         self.turbo_engine = TurboDiffusion14BEngine(self.engine)
-        # Warmup once (1 step) so first viewer scene is instant
-        _, self.warmup_metrics = self.engine.generate("warmup scene", resolution="480p", num_steps=1, seed=1)
+        # Warmup once (3 steps) so first viewer scene is instant
+        _, self.warmup_metrics = self.engine.generate("warmup scene", resolution="480p", num_steps=3, seed=1)
         self.startup_s = round(time.perf_counter() - t0, 2)
         print(f"JetStreamServer ready in {self.startup_s}s! Warmup: {self.warmup_metrics}")
 
