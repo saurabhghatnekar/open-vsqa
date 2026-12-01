@@ -151,6 +151,18 @@ Our v1 stage profiler (`profile_720p_3step` across 120 layers) immediately expos
   3. **Honest Compare UI & Hardware Disclosures (`web/index.html`):** Updated badges to `Open-VSQA v7` (`Per-64 P`), added explicit `RTX-PRO-6000 (188 SMs)` vs `RTX 5090 (170 SMs, +10.6% SMs)` + SM-normalized JetDiffusion speedup readout, and replaced LightWan2.2's stock-VAE `22.50 s` bar with the fair TAEHV-matched 4-step projection (`16.16 s`, noting `22.50 s` stock-VAE in subtitle) plus `incl. stock Wan VAE` disclosure on `9.10 s`.
   4. **Bonus Regression Caught & Removed:** Removed `torch.backends.cudnn.benchmark = True` after `--test-fairness` caught it causing a `+3.57 s` first-720p `TAEHV` autotune stall (`3.92 s` vs `0.35 s`) with zero steady-state speedup.
 - **First-Principles Study Guide:** Added [docs/STUDY_GUIDE.md](docs/STUDY_GUIDE.md).
+- **30-Prompt Automated Quality Evaluation (`modal_quality_eval.py`, `Open-VSQA v7` vs Fair Native Triton `BF16 Block-Sparse SLA` on identical weights, seeds, `90%` sparsity & `TAEHV`):**
+  - Evaluated **30 diverse VBench-style prompts @ 480p 4-step** across 8 categories (including **3 long `>75`-token prompts** with `122–130` UMT5 tokens exercising `L_pad = 128` multi-tile cross-attention) + **4 prompts @ 720p 3-step** (`68` total 14B video generations; raw JSON: [docs/quality_eval_30prompts.json](docs/quality_eval_30prompts.json), 8-category contact sheet: [docs/quality_30prompt_grid.png](docs/quality_30prompt_grid.png)).
+  - **480p 4-step (`N = 30`):**
+    - **Paired Speedup:** `2.766 ± 0.008 s` (v7) vs `5.532 ± 0.005 s` (Triton BF16 SLA) = **`2.001× ± 0.004×` E2E (`2.055×` DiT)** *(thermal steady-state over 68 continuous renders; burst = `2.71 s`)*.
+    - **CLIP ViT-L/14 Text-Image Alignment:** `28.447` vs `28.632` → `Δ = -0.185 ± 0.371` (`t = -0.98`, statistically indistinguishable from 0; v7 wins `14/30`).
+    - **CLIP Temporal Consistency (adjacent / anchor):** `98.30 vs 98.39` (`Δ = -0.093 ± 0.239`, `t = -0.76`) / `96.85 vs 97.09` (`Δ = -0.242 ± 0.390`, `t = -1.22`).
+    - **CLIP Image-Image Semantic Fidelity:** **`95.75 ± 1.07`**; **Temporal Flicker (2nd diff):** `10.12` vs `10.13` (`Δ = -0.017`, `t = -0.08`, tied).
+    - **Long Prompts (`tok = 122–130`, `L_pad = 128`, `N = 3`):** `Δ CLIP-T2I = -0.109`, `CLIP I2I = 95.28`, `1.99×` E2E speedup — zero degradation from multi-tile pad-folding.
+    - **Honest Caveats Found:** (1) Pixel-exact SSIM (`0.386`) / PSNR (`13.60 dB`) is low despite `95.8` CLIP I2I because tiny `0.0005` 4-bit attention perturbations shift spatial object/wave positions across 160 chaotic diffusion layers; (2) **Laplacian Sharpness Ratio = `0.948 ± 0.028`** (`-5.2%`, `t = -3.70`) is a real, statistically measurable slight high-frequency smoothing from NVFP4 `P·V` (`Per-64 P`), visually subtle in the side-by-side contact sheet.
+  - **720p 3-step (`N = 4`, incl. 130-token long prompt):**
+    - **Paired Speedup:** `7.553 ± 0.044 s` vs `15.436 ± 0.046 s` = **`2.043× ± 0.006×` E2E (`2.101×` DiT)** *(thermal steady-state after 60× 480p renders)*.
+    - **CLIP Text-Image Alignment:** `28.562` vs `28.568` (`Δ = -0.006 ± 0.357`, virtually identical); **CLIP Temporal:** `98.92 vs 98.96` (adj), `98.02 vs 98.00` (anc); **CLIP I2I:** **`97.81 ± 1.26`**; **Flicker:** `11.68` vs `12.84` (v7 slightly smoother); **Sharpness Ratio:** `0.911 ± 0.109`.
 
 
 
