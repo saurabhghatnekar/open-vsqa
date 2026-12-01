@@ -47,6 +47,7 @@ image = (
     .add_local_file(ROOT / "kernels" / "vsqa_sm120.cu", "/app/kernels/vsqa_sm120.cu")
     .add_local_file(ROOT / "kernels" / "dit_ops_sm120.cu", "/app/kernels/dit_ops_sm120.cu")
     .add_local_file(ROOT / "engine" / "lightwan22_engine.py", "/app/engine/lightwan22_engine.py")
+    .add_local_file(ROOT / "engine" / "turbodiffusion_engine.py", "/app/engine/turbodiffusion_engine.py")
     .add_local_file(ROOT / "web" / "index.html", "/app/web/index.html")
 )
 
@@ -94,10 +95,13 @@ class JetStreamServer:
         import threading
         import torch
         from engine.lightwan22_engine import OpenVSQAVideoEngine
+        from engine.turbodiffusion_engine import TurboDiffusion14BEngine
 
         self.gpu_lock = threading.Lock()
         self.gpu_name = torch.cuda.get_device_name(0)
         self.engine = OpenVSQAVideoEngine(vsqa_mod, dit_ops_mod)
+        # Lazy-loaded on first TurboDiffusion-14B live race (0s added to normal cold start!)
+        self.turbo_engine = TurboDiffusion14BEngine(self.engine)
         # Warmup once so first viewer scene is instant
         _, self.warmup_metrics = self.engine.generate("warmup scene", resolution="480p", num_steps=3, seed=1)
         self.startup_s = round(time.perf_counter() - t0, 2)
@@ -140,15 +144,24 @@ class JetStreamServer:
         @api.post("/api/render_scene")
         def render_scene(req: RenderRequest):
             with self.gpu_lock:
-                frames, metrics = self.engine.generate(
-                    prompt=req.prompt,
-                    resolution=req.resolution,
-                    num_steps=req.num_steps,
-                    sparsity=req.sparsity,
-                    seed=req.seed,
-                    use_dense_attn=req.use_dense_attn,
-                    attn_mode=req.attn_mode,
-                )
+                if req.attn_mode == "turbodiffusion":
+                    frames, metrics = self.turbo_engine.generate(
+                        prompt=req.prompt,
+                        resolution=req.resolution,
+                        num_steps=req.num_steps,
+                        sparsity=req.sparsity,
+                        seed=req.seed,
+                    )
+                else:
+                    frames, metrics = self.engine.generate(
+                        prompt=req.prompt,
+                        resolution=req.resolution,
+                        num_steps=req.num_steps,
+                        sparsity=req.sparsity,
+                        seed=req.seed,
+                        use_dense_attn=req.use_dense_attn,
+                        attn_mode=req.attn_mode,
+                    )
             # Ultra-fast in-memory H.264 fragmented MP4 encoding via ffmpeg pipe (~0.08s!)
             h, w = frames.shape[1], frames.shape[2]
             cmd = [

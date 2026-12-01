@@ -114,5 +114,13 @@ Our v1 stage profiler (`profile_720p_3step` across 120 layers) immediately expos
   3. **Live Race vs Published SOTA Pace Reference Bar Chart:** Animated live bars for `Open-VSQA v6` and the chosen live opponent alongside clearly labeled dashed published reference bars for **JetDiffusion** (`11.64 s` @ 720p 3-step, RTX 5090, closed paper SOTA) and **LightWan2.2-A14B** (`12.28 s` @ 720p 3-step / `22.50 s` @ 720p 4-step / `9.10 s` @ 480p 4-step, RTX 5090, open SOTA), plus a vertical green **`1.0× Real-Time`** threshold marker (`3.81 s` @ 480p, `4.81 s` @ 720p).
 - **Verification:** Caught and fixed a 4D vs 3D shape mismatch in `sparse_bf16` passed to `fused_head_transpose_quant_nvfp4` (expects `[40, num_q128, 128, 128]` where `N = size(1) * size(2)`), verified locally on exact 480p/720p tensor shapes, and redeployed `stream-renders-itself-live` to Modal (`3.55 s`).
 
+### Iteration 9 — Official `TurboDiffusion-14B` Live Opponent (`JetDiffusion Table 8` Open Baseline)
+- **Engine (`engine/turbodiffusion_engine.py`):** Implemented official `thu-ml/TurboDiffusion` (`TurboWan2.1-T2V-14B-720P.pth`, 26.6 GiB already cached on Modal Volume) using:
+  1. Official Triton Sparse-Linear Attention (`SLA`, `BLKQ=128, BLKK=64`, `_sla_compress_kernel` + `_sla_attn_fwd`) + softmax feature-map linear branch + fine-tuned `proj_l` residual.
+  2. Official 40-block BF16 `Wan2.1-14B` DiT + exact `rCM` TrigFlow-to-RectifiedFlow 1–4 step distillation sampler (`sigma_max=80`, `mid_t=[1.5, 1.4, 1.0]`).
+  3. **Zero-idle-cost lazy loading:** Loads on first `TurboDiffusion-14B` race into spare `RTX-PRO-6000` VRAM (~55 GB / 95 GB total alongside UMT5 + `LightWan2.2-A14B` NVFP4), adding 0 s to normal cold start and \$0 when unused.
+- **Compare UI (`web/index.html`):** Added `TurboDiffusion-14B` as the default right-pane live opponent with an explicit **JetDiffusion Table 8 Baseline** callout explaining that JetDiffusion is closed-source and TurboDiffusion-14B is one of the main open-source baselines in JetDiffusion's own Table 8 (`27.33 s` @ 720p 3-step on RTX 5090, VBench `80.16`).
+
+
 
 

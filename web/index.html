@@ -547,6 +547,32 @@
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
+    .baseline-callout {
+      margin-top: 10px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(168, 85, 247, 0.08);
+      border: 1px solid rgba(192, 132, 252, 0.30);
+      font-size: 0.78rem;
+      line-height: 1.45;
+      color: var(--text);
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .baseline-callout .tag {
+      flex: 0 0 auto;
+      font-size: 0.66rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(168, 85, 247, 0.18);
+      color: #d8b4fe;
+      border: 1px solid rgba(192, 132, 252, 0.45);
+      margin-top: 1px;
+    }
   </style>
 </head>
 <body>
@@ -654,7 +680,8 @@
       <div class="control-row" style="margin-bottom:10px;">
         <input id="cmp-prompt" type="text" value="A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, a futuristic tram gliding past glowing shopfronts, photorealistic 35mm film." />
         <select id="cmp-opponent" title="Right-Pane Live Baseline Opponent">
-          <option value="sparse_bf16" selected>vs BF16 Block-Sparse (Same 128×64 SLA · No FP4)</option>
+          <option value="turbodiffusion" selected>vs TurboDiffusion-14B (JetDiffusion Table 8 Open Baseline · 27.33s @ 720p 3-step)</option>
+          <option value="sparse_bf16">vs BF16 Block-Sparse (Same 128×64 SLA · No FP4)</option>
           <option value="dense_fa2">vs Dense FlashAttention-2 (Full Dense Baseline)</option>
         </select>
         <select id="cmp-res">
@@ -677,6 +704,12 @@
         <button class="chip" data-preset="A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, a futuristic tram gliding past glowing shopfronts, photorealistic 35mm film.">Neon Tokyo Tram</button>
         <button class="chip" data-preset="Slow cinematic descent over the fractured frozen ice plains of Jupiter's moon Europa, giant banded Jupiter glowing brightly on the dark horizon, ultra-sharp IMAX.">Europa Orbital</button>
         <button class="chip" data-preset="Golden hour drone sweep across jagged granite peaks of Torres del Paine in Patagonia, dramatic orange clouds racing past snow-capped spires, 35mm film.">Patagonia Peaks</button>
+      </div>
+      <div class="baseline-callout" id="baseline-callout">
+        <span class="tag">JetDiffusion Table 8 Baseline</span>
+        <span id="baseline-callout-text">
+          <b>JetDiffusion</b> (arXiv:2611.33268, 11.64s @ 720p 3-step) is closed-source (no public weights). <b>TurboDiffusion-14B</b> (<code>thu-ml/TurboDiffusion</code>) is one of the main open-source baselines in <b>JetDiffusion's own Table 8 (27.33 s @ 720p 3-step, RTX 5090, VBench 80.16)</b> — running live here with its official 14B checkpoint, Triton SLA + <code>proj_l</code>, rCM sampler, and TAEHV on the exact same GPU &amp; prompt.
+        </span>
       </div>
     </div>
 
@@ -1065,6 +1098,12 @@
     });
 
     const OPPONENT_META = {
+      turbodiffusion: {
+        shortName: "TurboDiffusion-14B",
+        title: "TurboDiffusion-14B (Official Wan2.1-14B SLA + rCM · Live Open SOTA)",
+        sub: "One of the main open-source baselines in JetDiffusion's own Table 8 (27.33s @ 720p 3-step, RTX 5090) — live Triton SLA + proj_l + rCM + TAEHV",
+        paceSub: "1× RTX-PRO-6000 · Official TurboWan2.1-14B (JetDiffusion Table 8 ref: 27.33s @ 720p 3-step)",
+      },
       sparse_bf16: {
         shortName: "BF16 Block-Sparse SLA",
         title: "BF16 Block-Sparse SLA (Open Sparse Baseline · No 4-bit Attention)",
@@ -1091,6 +1130,10 @@
       "480p_3": 8.66,
       "720p_4": 73.40,
       "720p_3": 55.05,
+    };
+    // JetDiffusion Table 8 published preview for TurboDiffusion-14B (720p 3-step matched TAEHV = 27.33s on RTX 5090)
+    const PUBLISHED_TURBO = {
+      "720p_3": 27.33,
     };
 
     let raceActive = false;
@@ -1138,7 +1181,9 @@
       const { clipDur, jetS, jetSub, lwS, lwSub } = getPublishedRefs(res, steps);
 
       const vsqaS = paceState.vsqaS !== null ? paceState.vsqaS : MEASURED_VSQA[key];
-      const oppPreview = (opp === "dense_fa2") ? MEASURED_DENSE[key] : null;
+      const oppPreview = (opp === "dense_fa2")
+        ? MEASURED_DENSE[key]
+        : (opp === "turbodiffusion" ? (PUBLISHED_TURBO[key] || null) : null);
       const oppS = paceState.oppS !== null ? paceState.oppS : oppPreview;
 
       const maxScale = Math.max(
@@ -1165,7 +1210,8 @@
       document.getElementById("pace-val-vsqa").textContent = `${vsqaS.toFixed(2)}s · ${vsqaRt}× RT`;
 
       // Row 2: Selected Right-Pane Opponent
-      document.getElementById("pace-tag-opp").textContent = paceState.oppLive ? "LIVE" : (oppS != null ? "MEASURED" : "RUN RACE");
+      const oppPreTag = (opp === "turbodiffusion") ? "TABLE 8 REF" : "MEASURED";
+      document.getElementById("pace-tag-opp").textContent = paceState.oppLive ? "LIVE" : (oppS != null ? oppPreTag : "RUN RACE");
       if (oppS != null) {
         document.getElementById("pace-bar-opp").style.width = `${pct(oppS)}%`;
         const oppRt = (clipDur / oppS).toFixed(2);
@@ -1340,12 +1386,15 @@
           tV, phV, vidV, "cv"
         );
 
-        // 2. Run selected live opponent on the exact same 14B weights, prompt, and seed
+        // 2. Run selected live opponent on the exact same GPU, prompt, and seed
+        const oppLabel = opponent === "turbodiffusion"
+          ? `TurboDiffusion-14B (Official SLA + rCM · ${spPct}% sparse)`
+          : (opponent === "sparse_bf16"
+              ? `${oppMeta.shortName} (${spPct}% sparse BF16)`
+              : oppMeta.shortName);
         const mOpp = await runSingleSide(
           "dense",
-          opponent === "sparse_bf16"
-            ? `${oppMeta.shortName} (${spPct}% sparse BF16)`
-            : oppMeta.shortName,
+          oppLabel,
           { ...baseReq, attn_mode: opponent, use_dense_attn: opponent === "dense_fa2" },
           tD, phD, vidD, "cd"
         );
@@ -1357,10 +1406,13 @@
         const jetCallout = (baseReq.resolution === "720p")
           ? ` Also ${(11.64 / mVsqa.e2e_s).toFixed(2)}× faster than published JetDiffusion (11.64s @ 720p 3-step).`
           : "";
+        const basisText = (opponent === "turbodiffusion")
+          ? `Open-VSQA v6 (LightWan2.2-A14B NVFP4) vs Official TurboDiffusion-14B (Wan2.1-14B BF16 SLA + rCM — JetDiffusion Table 8 baseline) on the same GPU, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}, and TAEHV.`
+          : `Identical 14B NVFP4 checkpoint, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}.`;
         document.getElementById("winner-headline").textContent =
           `Open-VSQA v6 beat ${oppMeta.shortName} by ${spdE2e}× End-to-End (${spdDit}× faster DiT) — ${mVsqa.e2e_s}s vs ${mOpp.e2e_s}s!`;
         document.getElementById("winner-sub").textContent =
-          `Identical 14B NVFP4 checkpoint, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}.${jetCallout} Both clips are now playing in lockstep.`;
+          `${basisText}${jetCallout} Both clips are now playing in lockstep.`;
         document.getElementById("winner-banner").style.display = "flex";
       } catch (err) {
         console.error(err);

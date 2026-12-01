@@ -28,6 +28,7 @@ Open-source Blackwell (`sm_120a`) NVFP4 sparse attention (**Open-VSQA v6**: exac
 - `kernels/dit_ops_sm120.cu` — Fused Blackwell DiT epilogues (AdaLN→NVFP4, Smooth-K/Smooth-V `128×64` SLA Q/K/V prep, cross-attn RMSNorm, head-transpose NVFP4, GELU→NVFP4, in-place gated residual).
 - `kernels/nvfp4_linear.cu` — Standalone NVFP4 linear + `SWIZZLE_32_4_4` microbenchmark kernels.
 - `engine/lightwan22_engine.py` — Full 14B dual-expert NVFP4 + Open-VSQA v6 + parallel GPU-resident TAEHV engine.
+- `engine/turbodiffusion_engine.py` — Official `TurboDiffusion-14B` (`TurboWan2.1-T2V-14B-720P`, Triton SLA + `proj_l` + rCM TrigFlow) lazy-loaded live opponent — one of the main open-source baselines in JetDiffusion's Table 8 (`27.33 s` @ 720p 3-step).
 - `modal_stream_app.py` + `web/index.html` — Live self-rendering streaming server (CRF 17 fMP4) + dual-tab web player (ping-pong real-time stream + live prompt steering + Side-by-Side Race vs Dense FA2).
 - `bench_vsqa.py` + `rsi_optimize.py` — Immutable FP32 correctness & latency judge + automated RSI kernel optimization harness.
 - `modal_run_engine.py` — End-to-end 480p & 720p benchmark, stage profiler, and Dense FA2 visual parity sheet generator.
