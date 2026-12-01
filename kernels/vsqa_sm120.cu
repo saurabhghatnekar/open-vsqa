@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include <torch/extension.h>
+#include <ATen/cuda/CUDAContext.h>
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
@@ -430,8 +431,8 @@ vsqa_v5_2q_1bar_kernel(
         oB[i][0] = oB[i][1] = oB[i][2] = oB[i][3] = 0.0f;
     }
 
-    float mA0 = -1e30f, mA1 = -1e30f, lA0 = 0.0f, lA1 = 0.0f;
-    float mB0 = -1e30f, mB1 = -1e30f, lB0 = 0.0f, lB1 = 0.0f;
+    float mA0 = -1e20f, mA1 = -1e20f, lA0 = 0.0f, lA1 = 0.0f;
+    float mB0 = -1e20f, mB1 = -1e20f, lB0 = 0.0f, lB1 = 0.0f;
 
     const float sm_scale_log2 = sm_scale * LOG2E;
     const uint32_t perm_sel_lo = static_cast<uint32_t>(t4) | (static_cast<uint32_t>(t4 + 4) << 4);
@@ -625,7 +626,199 @@ __device__ __forceinline__ uint8_t f32_to_ue4m3_v6(float x) {
     return static_cast<uint8_t>(__nv_cvt_float_to_fp8(x, __NV_SATFINITE, __NV_E4M3)) & 0x7Fu;
 }
 
-template <int NUM_STAGES>
+__device__ __forceinline__ int64_t swizzle_32_4_4_offset_vsqa(int row, int k_blk, int k_tiles) {
+    int tile_m  = row >> 7;
+    int tile_k  = k_blk >> 2;
+    int rm      = row & 127;
+    int m_outer = rm >> 5;
+    int m_inner = rm & 31;
+    int rk      = k_blk & 3;
+    return (static_cast<int64_t>(tile_m) * k_tiles + tile_k) * 512
+         + m_inner * 16 + m_outer * 4 + rk;
+}
+
+// Shared templated softmax + FMA sm_scale_log2 fusion + quad_sum linearity helper!
+// Eliminates ALL 64 QK^T * sm_scale_log2 FMULs AND cuts per-16 quad_sum shuffles 4x!
+template <int P_SCALE_MODE>
+__device__ __forceinline__ void vsqa_v7_softmax_pack(
+    const float s_t[8][4], float o_t[16][4],
+    float& m0, float& m1, float& l0, float& l1,
+    uint32_t& pa0, uint32_t& pa1, uint32_t& pa2, uint32_t& pa3, uint32_t& sfa,
+    float sm_scale_log2, int t4, int base_lane, uint32_t perm_sel_lo
+) {
+    if constexpr (P_SCALE_MODE == 16) {
+        float mb0[4], mb1[4];
+        float mt0 = -1e20f, mt1 = -1e20f;
+        #pragma unroll
+        for (int kb = 0; kb < 4; ++kb) {
+            int n0 = kb * 2, n1 = n0 + 1;
+            float r0 = fmaxf(fmaxf(s_t[n0][0], s_t[n0][1]), fmaxf(s_t[n1][0], s_t[n1][1]));
+            float r1 = fmaxf(fmaxf(s_t[n0][2], s_t[n0][3]), fmaxf(s_t[n1][2], s_t[n1][3]));
+            mb0[kb] = quad_max(r0);
+            mb1[kb] = quad_max(r1);
+            mt0 = fmaxf(mt0, mb0[kb]);
+            mt1 = fmaxf(mt1, mb1[kb]);
+        }
+        bool u0 = (mt0 > m0), u1 = (mt1 > m1);
+        if (__any_sync(0xffffffffu, u0 | u1)) {
+            float mn0 = u0 ? mt0 : m0, mn1 = u1 ? mt1 : m1;
+            float al0 = u0 ? fast_ex2((m0 - mn0) * sm_scale_log2) : 1.0f;
+            float al1 = u1 ? fast_ex2((m1 - mn1) * sm_scale_log2) : 1.0f;
+            m0 = mn0; m1 = mn1; l0 *= al0; l1 *= al1;
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) {
+                o_t[i][0] *= al0; o_t[i][1] *= al0;
+                o_t[i][2] *= al1; o_t[i][3] *= al1;
+            }
+        }
+        uint8_t p0b[8], p1b[8];
+        uint32_t sf0_packed = 0u, sf1_packed = 0u;
+        float l0_loc = 0.0f, l1_loc = 0.0f;
+        #pragma unroll
+        for (int kb = 0; kb < 4; ++kb) {
+            int n0 = kb * 2, n1 = n0 + 1;
+            float nb0 = __fmaf_rn(-mb0[kb], sm_scale_log2, LOG2_6);
+            float nb1 = __fmaf_rn(-mb1[kb], sm_scale_log2, LOG2_6);
+            float v00 = fast_ex2(__fmaf_rn(s_t[n0][0], sm_scale_log2, nb0));
+            float v01 = fast_ex2(__fmaf_rn(s_t[n0][1], sm_scale_log2, nb0));
+            float v02 = fast_ex2(__fmaf_rn(s_t[n1][0], sm_scale_log2, nb0));
+            float v03 = fast_ex2(__fmaf_rn(s_t[n1][1], sm_scale_log2, nb0));
+            float v10 = fast_ex2(__fmaf_rn(s_t[n0][2], sm_scale_log2, nb1));
+            float v11 = fast_ex2(__fmaf_rn(s_t[n0][3], sm_scale_log2, nb1));
+            float v12 = fast_ex2(__fmaf_rn(s_t[n1][2], sm_scale_log2, nb1));
+            float v13 = fast_ex2(__fmaf_rn(s_t[n1][3], sm_scale_log2, nb1));
+
+            p0b[n0] = f32x2_to_e2m1x2(v00, v01);
+            p0b[n1] = f32x2_to_e2m1x2(v02, v03);
+            p1b[n0] = f32x2_to_e2m1x2(v10, v11);
+            p1b[n1] = f32x2_to_e2m1x2(v12, v13);
+
+            float pm0_d6 = fast_ex2(__fmaf_rn(mb0[kb] - m0, sm_scale_log2, -LOG2_6));
+            float pm1_d6 = fast_ex2(__fmaf_rn(mb1[kb] - m1, sm_scale_log2, -LOG2_6));
+            l0_loc += pm0_d6 * (v00 + v01 + v02 + v03);
+            l1_loc += pm1_d6 * (v10 + v11 + v12 + v13);
+
+            uint16_t sf01 = f32x2_to_ue4m3x2(pm0_d6 * P_SCALE_BOOST, pm1_d6 * P_SCALE_BOOST);
+            sf0_packed |= (static_cast<uint32_t>(sf01 & 0xFFu) << (kb * 8));
+            sf1_packed |= (static_cast<uint32_t>((sf01 >> 8) & 0xFFu) << (kb * 8));
+        }
+        l0 += quad_sum(l0_loc);
+        l1 += quad_sum(l1_loc);
+        sfa = (t4 == 0) ? sf0_packed : ((t4 == 1) ? sf1_packed : 0u);
+        pa0 = transpose_quad_4bytes(p0b[0], p0b[1], p0b[2], p0b[3], base_lane, perm_sel_lo);
+        pa1 = transpose_quad_4bytes(p1b[0], p1b[1], p1b[2], p1b[3], base_lane, perm_sel_lo);
+        pa2 = transpose_quad_4bytes(p0b[4], p0b[5], p0b[6], p0b[7], base_lane, perm_sel_lo);
+        pa3 = transpose_quad_4bytes(p1b[4], p1b[5], p1b[6], p1b[7], base_lane, perm_sel_lo);
+    } else if constexpr (P_SCALE_MODE == 32) {
+        float r0_a = fmaxf(fmaxf(fmaxf(s_t[0][0], s_t[0][1]), fmaxf(s_t[1][0], s_t[1][1])),
+                           fmaxf(fmaxf(s_t[2][0], s_t[2][1]), fmaxf(s_t[3][0], s_t[3][1])));
+        float r1_a = fmaxf(fmaxf(fmaxf(s_t[0][2], s_t[0][3]), fmaxf(s_t[1][2], s_t[1][3])),
+                           fmaxf(fmaxf(s_t[2][2], s_t[2][3]), fmaxf(s_t[3][2], s_t[3][3])));
+        float r0_b = fmaxf(fmaxf(fmaxf(s_t[4][0], s_t[4][1]), fmaxf(s_t[5][0], s_t[5][1])),
+                           fmaxf(fmaxf(s_t[6][0], s_t[6][1]), fmaxf(s_t[7][0], s_t[7][1])));
+        float r1_b = fmaxf(fmaxf(fmaxf(s_t[4][2], s_t[4][3]), fmaxf(s_t[5][2], s_t[5][3])),
+                           fmaxf(fmaxf(s_t[6][2], s_t[6][3]), fmaxf(s_t[7][2], s_t[7][3])));
+        float mb0[2] = {quad_max(r0_a), quad_max(r0_b)};
+        float mb1[2] = {quad_max(r1_a), quad_max(r1_b)};
+        float mt0 = fmaxf(mb0[0], mb0[1]);
+        float mt1 = fmaxf(mb1[0], mb1[1]);
+        bool u0 = (mt0 > m0), u1 = (mt1 > m1);
+        if (__any_sync(0xffffffffu, u0 | u1)) {
+            float mn0 = u0 ? mt0 : m0, mn1 = u1 ? mt1 : m1;
+            float al0 = u0 ? fast_ex2((m0 - mn0) * sm_scale_log2) : 1.0f;
+            float al1 = u1 ? fast_ex2((m1 - mn1) * sm_scale_log2) : 1.0f;
+            m0 = mn0; m1 = mn1; l0 *= al0; l1 *= al1;
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) {
+                o_t[i][0] *= al0; o_t[i][1] *= al0;
+                o_t[i][2] *= al1; o_t[i][3] *= al1;
+            }
+        }
+        uint8_t p0b[8], p1b[8];
+        uint32_t sf0_packed = 0u, sf1_packed = 0u;
+        float l0_loc = 0.0f, l1_loc = 0.0f;
+        #pragma unroll
+        for (int hb = 0; hb < 2; ++hb) {
+            float nb0 = __fmaf_rn(-mb0[hb], sm_scale_log2, LOG2_6);
+            float nb1 = __fmaf_rn(-mb1[hb], sm_scale_log2, LOG2_6);
+            float sum0 = 0.0f, sum1 = 0.0f;
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                int nt = hb * 4 + k;
+                float v00 = fast_ex2(__fmaf_rn(s_t[nt][0], sm_scale_log2, nb0));
+                float v01 = fast_ex2(__fmaf_rn(s_t[nt][1], sm_scale_log2, nb0));
+                float v10 = fast_ex2(__fmaf_rn(s_t[nt][2], sm_scale_log2, nb1));
+                float v11 = fast_ex2(__fmaf_rn(s_t[nt][3], sm_scale_log2, nb1));
+                sum0 += (v00 + v01); sum1 += (v10 + v11);
+                p0b[nt] = f32x2_to_e2m1x2(v00, v01);
+                p1b[nt] = f32x2_to_e2m1x2(v10, v11);
+            }
+            float pm0_d6 = fast_ex2(__fmaf_rn(mb0[hb] - m0, sm_scale_log2, -LOG2_6));
+            float pm1_d6 = fast_ex2(__fmaf_rn(mb1[hb] - m1, sm_scale_log2, -LOG2_6));
+            l0_loc += pm0_d6 * sum0;
+            l1_loc += pm1_d6 * sum1;
+            uint16_t sf01 = f32x2_to_ue4m3x2(pm0_d6 * P_SCALE_BOOST, pm1_d6 * P_SCALE_BOOST);
+            sf0_packed |= (((sf01 & 0xFFu) * 0x0101u) << (hb * 16));
+            sf1_packed |= ((((sf01 >> 8) & 0xFFu) * 0x0101u) << (hb * 16));
+        }
+        l0 += quad_sum(l0_loc);
+        l1 += quad_sum(l1_loc);
+        sfa = (t4 == 0) ? sf0_packed : ((t4 == 1) ? sf1_packed : 0u);
+        pa0 = transpose_quad_4bytes(p0b[0], p0b[1], p0b[2], p0b[3], base_lane, perm_sel_lo);
+        pa1 = transpose_quad_4bytes(p1b[0], p1b[1], p1b[2], p1b[3], base_lane, perm_sel_lo);
+        pa2 = transpose_quad_4bytes(p0b[4], p0b[5], p0b[6], p0b[7], base_lane, perm_sel_lo);
+        pa3 = transpose_quad_4bytes(p1b[4], p1b[5], p1b[6], p1b[7], base_lane, perm_sel_lo);
+    } else {
+        // P_SCALE_MODE == 64: 1 scale per 64-key tile (4x fewer shuffles & SFU scale ex2s!)
+        float mt0 = -1e20f, mt1 = -1e20f;
+        #pragma unroll
+        for (int nt = 0; nt < 8; ++nt) {
+            mt0 = fmaxf(mt0, fmaxf(s_t[nt][0], s_t[nt][1]));
+            mt1 = fmaxf(mt1, fmaxf(s_t[nt][2], s_t[nt][3]));
+        }
+        mt0 = quad_max(mt0);
+        mt1 = quad_max(mt1);
+        bool u0 = (mt0 > m0), u1 = (mt1 > m1);
+        if (__any_sync(0xffffffffu, u0 | u1)) {
+            float mn0 = u0 ? mt0 : m0, mn1 = u1 ? mt1 : m1;
+            float al0 = u0 ? fast_ex2((m0 - mn0) * sm_scale_log2) : 1.0f;
+            float al1 = u1 ? fast_ex2((m1 - mn1) * sm_scale_log2) : 1.0f;
+            m0 = mn0; m1 = mn1; l0 *= al0; l1 *= al1;
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) {
+                o_t[i][0] *= al0; o_t[i][1] *= al0;
+                o_t[i][2] *= al1; o_t[i][3] *= al1;
+            }
+        }
+        float nb0 = __fmaf_rn(-mt0, sm_scale_log2, LOG2_6);
+        float nb1 = __fmaf_rn(-mt1, sm_scale_log2, LOG2_6);
+        uint8_t p0b[8], p1b[8];
+        float sum0 = 0.0f, sum1 = 0.0f;
+        #pragma unroll
+        for (int nt = 0; nt < 8; ++nt) {
+            float v00 = fast_ex2(__fmaf_rn(s_t[nt][0], sm_scale_log2, nb0));
+            float v01 = fast_ex2(__fmaf_rn(s_t[nt][1], sm_scale_log2, nb0));
+            float v10 = fast_ex2(__fmaf_rn(s_t[nt][2], sm_scale_log2, nb1));
+            float v11 = fast_ex2(__fmaf_rn(s_t[nt][3], sm_scale_log2, nb1));
+            sum0 += (v00 + v01); sum1 += (v10 + v11);
+            p0b[nt] = f32x2_to_e2m1x2(v00, v01);
+            p1b[nt] = f32x2_to_e2m1x2(v10, v11);
+        }
+        float pm0_d6 = fast_ex2(__fmaf_rn(mt0 - m0, sm_scale_log2, -LOG2_6));
+        float pm1_d6 = fast_ex2(__fmaf_rn(mt1 - m1, sm_scale_log2, -LOG2_6));
+        l0 += pm0_d6 * quad_sum(sum0);
+        l1 += pm1_d6 * quad_sum(sum1);
+        uint16_t sf01 = f32x2_to_ue4m3x2(pm0_d6 * P_SCALE_BOOST, pm1_d6 * P_SCALE_BOOST);
+        sfa = (t4 == 0) ? ((sf01 & 0xFFu) * 0x01010101u)
+                        : ((t4 == 1) ? (((sf01 >> 8) & 0xFFu) * 0x01010101u) : 0u);
+        pa0 = transpose_quad_4bytes(p0b[0], p0b[1], p0b[2], p0b[3], base_lane, perm_sel_lo);
+        pa1 = transpose_quad_4bytes(p1b[0], p1b[1], p1b[2], p1b[3], base_lane, perm_sel_lo);
+        pa2 = transpose_quad_4bytes(p0b[4], p0b[5], p0b[6], p0b[7], base_lane, perm_sel_lo);
+        pa3 = transpose_quad_4bytes(p1b[4], p1b[5], p1b[6], p1b[7], base_lane, perm_sel_lo);
+    }
+}
+
+template <int NUM_STAGES, bool FUSED_QUANT_OUT = false, int P_SCALE_MODE = 16>
 __global__ void __launch_bounds__(128, 2)
 vsqa_v6_sla_128x64_kernel(
     const uint8_t* __restrict__ Q_fp4,   // [BH, num_q128, 128, 64]
@@ -636,11 +829,15 @@ vsqa_v6_sla_128x64_kernel(
     const uint8_t* __restrict__ V_sf,    // [BH, num_k64, 128, 4]
     const __nv_bfloat16* __restrict__ V_mean, // [BH, 128] nullable (Smooth-V epilogue!)
     const int32_t* __restrict__ topk_idx,// [BH, num_q128, topk_k64]
-    __nv_bfloat16* __restrict__ O_out,   // [BH, num_q128, 128, 128]
+    __nv_bfloat16* __restrict__ O_out,   // [BH, num_q128, 128, 128] (used when !FUSED_QUANT_OUT)
+    uint8_t* __restrict__ O_fp4,         // [N, BH * 64] (used when FUSED_QUANT_OUT)
+    uint8_t* __restrict__ O_sf_swiz,     // SWIZZLE_32_4_4 [N, BH * 8] (used when FUSED_QUANT_OUT)
+    int num_heads,
     int num_q128,
     int num_k64,
     int topk_k64,
-    float sm_scale
+    float sm_scale,
+    float input_global_scale
 ) {
     const int q_blk = blockIdx.x; // 0 .. num_q128 - 1
     const int bh    = blockIdx.y;
@@ -693,8 +890,8 @@ vsqa_v6_sla_128x64_kernel(
         oB[i][0] = oB[i][1] = oB[i][2] = oB[i][3] = 0.0f;
     }
 
-    float mA0 = -1e30f, mA1 = -1e30f, lA0 = 0.0f, lA1 = 0.0f;
-    float mB0 = -1e30f, mB1 = -1e30f, lB0 = 0.0f, lB1 = 0.0f;
+    float mA0 = -1e20f, mA1 = -1e20f, lA0 = 0.0f, lA1 = 0.0f;
+    float mB0 = -1e20f, mB1 = -1e20f, lB0 = 0.0f, lB1 = 0.0f;
 
     const float sm_scale_log2 = sm_scale * LOG2E;
     const uint32_t perm_sel_lo = static_cast<uint32_t>(t4) | (static_cast<uint32_t>(t4 + 4) << 4);
@@ -761,77 +958,16 @@ vsqa_v6_sla_128x64_kernel(
             mma_m16n8k64_nvfp4(a0, a1, a2, a3, qA0_1, qA1_1, qA2_1, qA3_1, kb0_1, kb1_1, qA_sf1, k_sfb1);
             mma_m16n8k64_nvfp4(b0, b1, b2, b3, qB0_1, qB1_1, qB2_1, qB3_1, kb0_1, kb1_1, qB_sf1, k_sfb1);
 
-            sA[nt][0] = a0 * sm_scale_log2; sA[nt][1] = a1 * sm_scale_log2;
-            sA[nt][2] = a2 * sm_scale_log2; sA[nt][3] = a3 * sm_scale_log2;
-            sB[nt][0] = b0 * sm_scale_log2; sB[nt][1] = b1 * sm_scale_log2;
-            sB[nt][2] = b2 * sm_scale_log2; sB[nt][3] = b3 * sm_scale_log2;
+            sA[nt][0] = a0; sA[nt][1] = a1;
+            sA[nt][2] = a2; sA[nt][3] = a3;
+            sB[nt][0] = b0; sB[nt][1] = b1;
+            sB[nt][2] = b2; sB[nt][3] = b3;
         }
 
-        // 2. Softmax + EXACT PER-16-KEY NVFP4 SCALE (`scale_vec::4X`: 4 independent scales per 64 keys!)
-        auto do_softmax_per16 = [&](const float s_t[8][4], float o_t[16][4],
-                                    float& m0, float& m1, float& l0, float& l1,
-                                    uint32_t& pa0, uint32_t& pa1, uint32_t& pa2, uint32_t& pa3, uint32_t& sfa) {
-            float mb0[4], mb1[4];
-            float mt0 = -1e30f, mt1 = -1e30f;
-            #pragma unroll
-            for (int kb = 0; kb < 4; ++kb) {
-                int n0 = kb * 2, n1 = n0 + 1;
-                float r0 = fmaxf(fmaxf(s_t[n0][0], s_t[n0][1]), fmaxf(s_t[n1][0], s_t[n1][1]));
-                float r1 = fmaxf(fmaxf(s_t[n0][2], s_t[n0][3]), fmaxf(s_t[n1][2], s_t[n1][3]));
-                mb0[kb] = quad_max(r0);
-                mb1[kb] = quad_max(r1);
-                mt0 = fmaxf(mt0, mb0[kb]);
-                mt1 = fmaxf(mt1, mb1[kb]);
-            }
-            bool u0 = (mt0 > m0), u1 = (mt1 > m1);
-            if (__any_sync(0xffffffffu, u0 | u1)) {
-                float mn0 = u0 ? mt0 : m0, mn1 = u1 ? mt1 : m1;
-                float al0 = u0 ? fast_ex2(m0 - mn0) : 1.0f;
-                float al1 = u1 ? fast_ex2(m1 - mn1) : 1.0f;
-                m0 = mn0; m1 = mn1; l0 *= al0; l1 *= al1;
-                #pragma unroll
-                for (int i = 0; i < 16; ++i) {
-                    o_t[i][0] *= al0; o_t[i][1] *= al0;
-                    o_t[i][2] *= al1; o_t[i][3] *= al1;
-                }
-            }
-
-            uint8_t p0b[8], p1b[8];
-            uint32_t sf0_packed = 0u, sf1_packed = 0u;
-            #pragma unroll
-            for (int kb = 0; kb < 4; ++kb) {
-                int n0 = kb * 2, n1 = n0 + 1;
-                float b0 = mb0[kb] - LOG2_6;
-                float b1 = mb1[kb] - LOG2_6;
-                float v00 = fast_ex2(s_t[n0][0] - b0), v01 = fast_ex2(s_t[n0][1] - b0);
-                float v02 = fast_ex2(s_t[n1][0] - b0), v03 = fast_ex2(s_t[n1][1] - b0);
-                float v10 = fast_ex2(s_t[n0][2] - b1), v11 = fast_ex2(s_t[n0][3] - b1);
-                float v12 = fast_ex2(s_t[n1][2] - b1), v13 = fast_ex2(s_t[n1][3] - b1);
-
-                p0b[n0] = f32x2_to_e2m1x2(v00, v01);
-                p0b[n1] = f32x2_to_e2m1x2(v02, v03);
-                p1b[n0] = f32x2_to_e2m1x2(v10, v11);
-                p1b[n1] = f32x2_to_e2m1x2(v12, v13);
-
-                float pm0_d6 = fast_ex2(b0 - m0);
-                float pm1_d6 = fast_ex2(b1 - m1);
-                l0 += pm0_d6 * quad_sum(v00 + v01 + v02 + v03);
-                l1 += pm1_d6 * quad_sum(v10 + v11 + v12 + v13);
-
-                uint16_t sf01 = f32x2_to_ue4m3x2(pm0_d6 * P_SCALE_BOOST, pm1_d6 * P_SCALE_BOOST);
-                sf0_packed |= (static_cast<uint32_t>(sf01 & 0xFFu) << (kb * 8));
-                sf1_packed |= (static_cast<uint32_t>((sf01 >> 8) & 0xFFu) << (kb * 8));
-            }
-            sfa = (t4 == 0) ? sf0_packed : ((t4 == 1) ? sf1_packed : 0u);
-            pa0 = transpose_quad_4bytes(p0b[0], p0b[1], p0b[2], p0b[3], base_lane, perm_sel_lo);
-            pa1 = transpose_quad_4bytes(p1b[0], p1b[1], p1b[2], p1b[3], base_lane, perm_sel_lo);
-            pa2 = transpose_quad_4bytes(p0b[4], p0b[5], p0b[6], p0b[7], base_lane, perm_sel_lo);
-            pa3 = transpose_quad_4bytes(p1b[4], p1b[5], p1b[6], p1b[7], base_lane, perm_sel_lo);
-        };
-
+        // 2. Softmax + FMA sm_scale_log2 fusion + quad_sum linearity!
         uint32_t pA0, pA1, pA2, pA3, sfA, pB0, pB1, pB2, pB3, sfB;
-        do_softmax_per16(sA, oA, mA0, mA1, lA0, lA1, pA0, pA1, pA2, pA3, sfA);
-        do_softmax_per16(sB, oB, mB0, mB1, lB0, lB1, pB0, pB1, pB2, pB3, sfB);
+        vsqa_v7_softmax_pack<P_SCALE_MODE>(sA, oA, mA0, mA1, lA0, lA1, pA0, pA1, pA2, pA3, sfA, sm_scale_log2, t4, base_lane, perm_sel_lo);
+        vsqa_v7_softmax_pack<P_SCALE_MODE>(sB, oB, mB0, mB1, lB0, lB1, pB0, pB1, pB2, pB3, sfB, sm_scale_log2, t4, base_lane, perm_sel_lo);
 
         // 3. P@V (A & B)
         #pragma unroll
@@ -852,26 +988,299 @@ vsqa_v6_sla_128x64_kernel(
         }
     }
 
-    // 4. Write output with optional Smooth-V epilogue (`+ V_mean[bh, d]`)!
-    const int64_t o_blk_base = (static_cast<int64_t>(bh) * num_q128 + q_blk) * 128 * 128;
+    // 4. Write output with optional Smooth-V epilogue (`+ V_mean[bh, d]`) + optional fused NVFP4 quant!
     const __nv_bfloat162* vm2 = (V_mean != nullptr)
         ? reinterpret_cast<const __nv_bfloat162*>(V_mean + static_cast<int64_t>(bh) * 128)
         : nullptr;
-    auto write_o_tile = [&](int tok0, int tok1, const float o_t[16][4], float l0, float l1) {
-        float inv0 = (l0 > 0.0f) ? (P_SCALE_INV / l0) : 0.0f;
-        float inv1 = (l1 > 0.0f) ? (P_SCALE_INV / l1) : 0.0f;
-        __nv_bfloat162* out0 = reinterpret_cast<__nv_bfloat162*>(O_out + o_blk_base + tok0 * 128);
-        __nv_bfloat162* out1 = reinterpret_cast<__nv_bfloat162*>(O_out + o_blk_base + tok1 * 128);
+    if constexpr (!FUSED_QUANT_OUT) {
+        const int64_t o_blk_base = (static_cast<int64_t>(bh) * num_q128 + q_blk) * 128 * 128;
+        auto write_o_tile = [&](int tok0, int tok1, const float o_t[16][4], float l0, float l1) {
+            float inv0 = (l0 > 0.0f) ? (P_SCALE_INV / l0) : 0.0f;
+            float inv1 = (l1 > 0.0f) ? (P_SCALE_INV / l1) : 0.0f;
+            __nv_bfloat162* out0 = reinterpret_cast<__nv_bfloat162*>(O_out + o_blk_base + tok0 * 128);
+            __nv_bfloat162* out1 = reinterpret_cast<__nv_bfloat162*>(O_out + o_blk_base + tok1 * 128);
+            #pragma unroll
+            for (int dt = 0; dt < 16; ++dt) {
+                int col_pair = dt * 4 + t4;
+                float2 vm = (vm2 != nullptr) ? __bfloat1622float2(vm2[col_pair]) : make_float2(0.0f, 0.0f);
+                out0[col_pair] = __floats2bfloat162_rn(o_t[dt][0] * inv0 + vm.x, o_t[dt][1] * inv0 + vm.y);
+                out1[col_pair] = __floats2bfloat162_rn(o_t[dt][2] * inv1 + vm.x, o_t[dt][3] * inv1 + vm.y);
+            }
+        };
+        write_o_tile(qA_tok0, qA_tok1, oA, lA0, lA1);
+        write_o_tile(qB_tok0, qB_tok1, oB, lB0, lB1);
+    } else {
+        // Direct fused head-transpose + NVFP4 quant + SWIZZLE_32_4_4 store (zero 786MB HBM intermediate!)
+        const float igs_div6 = input_global_scale * (1.0f / 6.0f);
+        const int k_tiles = (num_heads * 8) >> 2;
+        const int64_t row_stride_b = static_cast<int64_t>(num_heads) * 64;
+
+        auto quant_write_row = [&](int global_row, const float o_t[16][4], int r_off, float inv_l) {
+            uint2 my_p0 = make_uint2(0u, 0u), my_p1 = make_uint2(0u, 0u);
+            uint32_t sf_lo = 0u, sf_hi = 0u;
+            #pragma unroll
+            for (int b16 = 0; b16 < 8; ++b16) {
+                int dt0 = b16 * 2, dt1 = dt0 + 1;
+                int cp0 = dt0 * 4 + t4, cp1 = dt1 * 4 + t4;
+                float2 vm0 = (vm2 != nullptr) ? __bfloat1622float2(vm2[cp0]) : make_float2(0.0f, 0.0f);
+                float2 vm1 = (vm2 != nullptr) ? __bfloat1622float2(vm2[cp1]) : make_float2(0.0f, 0.0f);
+                float v0 = o_t[dt0][r_off]     * inv_l + vm0.x;
+                float v1 = o_t[dt0][r_off + 1] * inv_l + vm0.y;
+                float v2 = o_t[dt1][r_off]     * inv_l + vm1.x;
+                float v3 = o_t[dt1][r_off + 1] * inv_l + vm1.y;
+
+                float amax = fmaxf(fmaxf(fabsf(v0), fabsf(v1)), fmaxf(fabsf(v2), fabsf(v3)));
+                amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, 1));
+                amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, 2));
+
+                uint8_t sf_b = f32_to_ue4m3(amax * igs_div6);
+                float eff = ue4m3_to_f32(sf_b);
+                float inv_s = (eff > 1e-12f) ? (input_global_scale / eff) : 0.0f;
+
+                uint32_t bl = static_cast<uint32_t>(f32x2_to_e2m1x2(v0 * inv_s, v1 * inv_s));
+                uint32_t bh_b = static_cast<uint32_t>(f32x2_to_e2m1x2(v2 * inv_s, v3 * inv_s));
+
+                uint32_t p0 = __shfl_sync(0xffffffffu, bl, base_lane + 0)
+                            | (__shfl_sync(0xffffffffu, bl, base_lane + 1) << 8)
+                            | (__shfl_sync(0xffffffffu, bl, base_lane + 2) << 16)
+                            | (__shfl_sync(0xffffffffu, bl, base_lane + 3) << 24);
+                uint32_t p1 = __shfl_sync(0xffffffffu, bh_b, base_lane + 0)
+                            | (__shfl_sync(0xffffffffu, bh_b, base_lane + 1) << 8)
+                            | (__shfl_sync(0xffffffffu, bh_b, base_lane + 2) << 16)
+                            | (__shfl_sync(0xffffffffu, bh_b, base_lane + 3) << 24);
+
+                if (t4 == (b16 >> 1)) {
+                    if ((b16 & 1) == 0) my_p0 = make_uint2(p0, p1);
+                    else                my_p1 = make_uint2(p0, p1);
+                }
+                if (b16 < 4) sf_lo |= (static_cast<uint32_t>(sf_b) << (b16 * 8));
+                else         sf_hi |= (static_cast<uint32_t>(sf_b) << ((b16 - 4) * 8));
+            }
+            // Coalesced 64-byte sector write across the 4 lanes (16B each)!
+            *reinterpret_cast<uint4*>(O_fp4 + static_cast<int64_t>(global_row) * row_stride_b + bh * 64 + t4 * 16) =
+                make_uint4(my_p0.x, my_p0.y, my_p1.x, my_p1.y);
+            // Coalesced 32-bit SWIZZLE_32_4_4 scale writes (4 contiguous rk bytes per tile_k)!
+            if (t4 == 0) {
+                *reinterpret_cast<uint32_t*>(O_sf_swiz + swizzle_32_4_4_offset_vsqa(global_row, bh * 8, k_tiles)) = sf_lo;
+                *reinterpret_cast<uint32_t*>(O_sf_swiz + swizzle_32_4_4_offset_vsqa(global_row, bh * 8 + 4, k_tiles)) = sf_hi;
+            }
+        };
+
+        const int row_base = q_blk * 128;
+        quant_write_row(row_base + qA_tok0, oA, 0, (lA0 > 0.0f) ? (P_SCALE_INV / lA0) : 0.0f);
+        quant_write_row(row_base + qA_tok1, oA, 2, (lA1 > 0.0f) ? (P_SCALE_INV / lA1) : 0.0f);
+        quant_write_row(row_base + qB_tok0, oB, 0, (lB0 > 0.0f) ? (P_SCALE_INV / lB0) : 0.0f);
+        quant_write_row(row_base + qB_tok1, oB, 2, (lB1 > 0.0f) ? (P_SCALE_INV / lB1) : 0.0f);
+    }
+}
+
+// ----------------------------------------------------------------------------
+// v7 HIGH-OCCUPANCY KERNEL: BM=128, 8 warps (256 threads), 1 Q-tile/warp!
+//   - Only ~120 regs/thread -> 2 CTAs/SM = 16 WARPS/SM (2x SM occupancy vs 4w x 2q!)
+//   - Hides ex2 SFU + ldmatrix + cp.async latency across 4 warps/scheduler!
+//   - 1 cp.async/K + 1 cp.async/V per thread (2x fewer issue loops!)
+// ----------------------------------------------------------------------------
+template <int NUM_STAGES, int P_SCALE_MODE, int MIN_CTAS = 2>
+__global__ void __launch_bounds__(256, MIN_CTAS)
+vsqa_v7_8w1q_sla_128x64_kernel(
+    const uint8_t* __restrict__ Q_fp4,
+    const uint8_t* __restrict__ Q_sf,
+    const uint8_t* __restrict__ K_fp4,
+    const uint8_t* __restrict__ K_sf,
+    const uint8_t* __restrict__ V_fp4,
+    const uint8_t* __restrict__ V_sf,
+    const __nv_bfloat16* __restrict__ V_mean,
+    const int32_t* __restrict__ topk_idx,
+    uint8_t* __restrict__ O_fp4,
+    uint8_t* __restrict__ O_sf_swiz,
+    int num_heads,
+    int num_q128,
+    int num_k64,
+    int topk_k64,
+    float sm_scale,
+    float input_global_scale
+) {
+    const int q_blk   = blockIdx.x;
+    const int bh      = blockIdx.y;
+    const int tid     = threadIdx.x; // 0..255 (8 warps)
+    const int warp_id = tid >> 5;    // 0..7
+    const int lane    = tid & 31;
+    const int groupID = lane >> 2;   // 0..7
+    const int t4      = lane & 3;
+    const int ldm_mat = lane >> 3;
+    const int ldm_row = lane & 7;
+
+    const int q_tok0 = warp_id * 16 + groupID;
+    const int q_tok1 = q_tok0 + 8;
+
+    const int64_t q_blk_fp4_base = (static_cast<int64_t>(bh) * num_q128 + q_blk) * 128 * 64;
+    const int64_t q_blk_sf_base  = (static_cast<int64_t>(bh) * num_q128 + q_blk) * 128 * 8;
+
+    const uint32_t* p0 = reinterpret_cast<const uint32_t*>(Q_fp4 + q_blk_fp4_base + q_tok0 * 64);
+    const uint32_t* p1 = reinterpret_cast<const uint32_t*>(Q_fp4 + q_blk_fp4_base + q_tok1 * 64);
+    uint32_t q0_0 = p0[t4],      q1_0 = p1[t4];
+    uint32_t q2_0 = p0[4 + t4],  q3_0 = p1[4 + t4];
+    uint32_t q0_1 = p0[8 + t4],  q1_1 = p1[8 + t4];
+    uint32_t q2_1 = p0[12 + t4], q3_1 = p1[12 + t4];
+    uint32_t q_sf0 = 0u, q_sf1 = 0u;
+    if (t4 == 0) {
+        const uint32_t* sf = reinterpret_cast<const uint32_t*>(Q_sf + q_blk_sf_base + q_tok0 * 8);
+        q_sf0 = sf[0]; q_sf1 = sf[1];
+    } else if (t4 == 1) {
+        const uint32_t* sf = reinterpret_cast<const uint32_t*>(Q_sf + q_blk_sf_base + q_tok1 * 8);
+        q_sf0 = sf[0]; q_sf1 = sf[1];
+    }
+
+    float o_acc[16][4];
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) o_acc[i][0] = o_acc[i][1] = o_acc[i][2] = o_acc[i][3] = 0.0f;
+    float m0 = -1e20f, m1 = -1e20f, l0 = 0.0f, l1 = 0.0f;
+
+    const float sm_scale_log2 = sm_scale * LOG2E;
+    const uint32_t perm_sel_lo = static_cast<uint32_t>(t4) | (static_cast<uint32_t>(t4 + 4) << 4);
+    const int base_lane = groupID << 2;
+
+    __shared__ KVStage stages[NUM_STAGES];
+    const int32_t* sel_ptr = topk_idx + (static_cast<int64_t>(bh) * num_q128 + q_blk) * topk_k64;
+    const int64_t bh_k_base = static_cast<int64_t>(bh) * num_k64;
+
+    auto issue_load = [&](int step, int stage_idx) {
+        const int64_t k_base_chunk = bh_k_base + sel_ptr[step];
+        load_kv_stage_async<256>(
+            stages[stage_idx],
+            K_fp4 + k_base_chunk * 64 * 64,
+            K_sf  + k_base_chunk * 64 * 8,
+            V_fp4 + k_base_chunk * 128 * 32,
+            V_sf  + k_base_chunk * 128 * 4,
+            tid
+        );
+    };
+
+    constexpr int PRELOAD_CNT = NUM_STAGES - 1;
+    int preload = (topk_k64 < PRELOAD_CNT) ? topk_k64 : PRELOAD_CNT;
+    for (int s = 0; s < preload; ++s) issue_load(s, s);
+
+    for (int step = 0; step < topk_k64; ++step) {
+        const int cur = step % NUM_STAGES;
+        const int next_load_step = step + PRELOAD_CNT;
+
+        int inflight_after_cur = (topk_k64 - 1 - step);
+        if (inflight_after_cur >= (PRELOAD_CNT - 1)) {
+            cp_async_wait<PRELOAD_CNT - 1>();
+        } else if (inflight_after_cur == 1) {
+            cp_async_wait<1>();
+        } else {
+            cp_async_wait<0>();
+        }
+        __syncthreads();
+
+        if (next_load_step < topk_k64) {
+            issue_load(next_load_step, next_load_step % NUM_STAGES);
+        }
+
+        const KVStage& st = stages[cur];
+        const uint32_t* k_sf32 = reinterpret_cast<const uint32_t*>(st.k_sf);
+        const uint32_t* v_sf32 = reinterpret_cast<const uint32_t*>(st.v_sf);
+
+        // 1. QK^T (16 MMAs/warp)
+        float s_acc[8][4];
         #pragma unroll
-        for (int dt = 0; dt < 16; ++dt) {
-            int col_pair = dt * 4 + t4;
-            float2 vm = (vm2 != nullptr) ? __bfloat1622float2(vm2[col_pair]) : make_float2(0.0f, 0.0f);
-            out0[col_pair] = __floats2bfloat162_rn(o_t[dt][0] * inv0 + vm.x, o_t[dt][1] * inv0 + vm.y);
-            out1[col_pair] = __floats2bfloat162_rn(o_t[dt][2] * inv1 + vm.x, o_t[dt][3] * inv1 + vm.y);
+        for (int nt = 0; nt < 8; ++nt) {
+            float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+            const uint8_t* k_ptr = st.k_fp4 + (nt * 8 + ldm_row) * K_STRIDE_B + ldm_mat * 16;
+            uint32_t kb0_0, kb1_0, kb0_1, kb1_1;
+            ldmatrix_x4(kb0_0, kb1_0, kb0_1, kb1_1, k_ptr);
+
+            int k_row = nt * 8 + groupID;
+            uint32_t k_sfb0 = (t4 == 0) ? k_sf32[k_row * 2 + 0] : 0u;
+            uint32_t k_sfb1 = (t4 == 0) ? k_sf32[k_row * 2 + 1] : 0u;
+
+            mma_m16n8k64_nvfp4(a0, a1, a2, a3, q0_0, q1_0, q2_0, q3_0, kb0_0, kb1_0, q_sf0, k_sfb0);
+            mma_m16n8k64_nvfp4(a0, a1, a2, a3, q0_1, q1_1, q2_1, q3_1, kb0_1, kb1_1, q_sf1, k_sfb1);
+            s_acc[nt][0] = a0; s_acc[nt][1] = a1; s_acc[nt][2] = a2; s_acc[nt][3] = a3;
+        }
+
+        // 2. Softmax + FMA fusion + quad_sum linearity
+        uint32_t pa0, pa1, pa2, pa3, sfa;
+        vsqa_v7_softmax_pack<P_SCALE_MODE>(s_acc, o_acc, m0, m1, l0, l1, pa0, pa1, pa2, pa3, sfa, sm_scale_log2, t4, base_lane, perm_sel_lo);
+
+        // 3. P@V (16 MMAs/warp)
+        #pragma unroll
+        for (int dt2 = 0; dt2 < 8; ++dt2) {
+            int dt0 = dt2 * 2, dt1 = dt0 + 1;
+            int v_tile_row = (dt0 + (ldm_mat >> 1)) * 8 + ldm_row;
+            int v_col_off  = (ldm_mat & 1) * 16;
+            uint32_t vb0_0, vb1_0, vb0_1, vb1_1;
+            ldmatrix_x4(vb0_0, vb1_0, vb0_1, vb1_1, st.v_fp4 + v_tile_row * V_STRIDE_B + v_col_off);
+
+            uint32_t v_sfb0 = (t4 == 0) ? v_sf32[dt0 * 8 + groupID] : 0u;
+            uint32_t v_sfb1 = (t4 == 0) ? v_sf32[dt1 * 8 + groupID] : 0u;
+
+            mma_m16n8k64_nvfp4(o_acc[dt0][0], o_acc[dt0][1], o_acc[dt0][2], o_acc[dt0][3], pa0, pa1, pa2, pa3, vb0_0, vb1_0, sfa, v_sfb0);
+            mma_m16n8k64_nvfp4(o_acc[dt1][0], o_acc[dt1][1], o_acc[dt1][2], o_acc[dt1][3], pa0, pa1, pa2, pa3, vb0_1, vb1_1, sfa, v_sfb1);
+        }
+    }
+
+    // 4. Direct fused Smooth-V + head-transpose + NVFP4 + SWIZZLE_32_4_4 epilogue
+    const __nv_bfloat162* vm2 = (V_mean != nullptr)
+        ? reinterpret_cast<const __nv_bfloat162*>(V_mean + static_cast<int64_t>(bh) * 128)
+        : nullptr;
+    const float igs_div6 = input_global_scale * (1.0f / 6.0f);
+    const int k_tiles = (num_heads * 8) >> 2;
+    const int64_t row_stride_b = static_cast<int64_t>(num_heads) * 64;
+
+    auto quant_write_row = [&](int global_row, int r_off, float inv_l) {
+        uint2 my_p0 = make_uint2(0u, 0u), my_p1 = make_uint2(0u, 0u);
+        uint32_t sf_lo = 0u, sf_hi = 0u;
+        #pragma unroll
+        for (int b16 = 0; b16 < 8; ++b16) {
+            int dt0 = b16 * 2, dt1 = dt0 + 1;
+            int cp0 = dt0 * 4 + t4, cp1 = dt1 * 4 + t4;
+            float2 vm0 = (vm2 != nullptr) ? __bfloat1622float2(vm2[cp0]) : make_float2(0.0f, 0.0f);
+            float2 vm1 = (vm2 != nullptr) ? __bfloat1622float2(vm2[cp1]) : make_float2(0.0f, 0.0f);
+            float v0 = o_acc[dt0][r_off]     * inv_l + vm0.x;
+            float v1 = o_acc[dt0][r_off + 1] * inv_l + vm0.y;
+            float v2 = o_acc[dt1][r_off]     * inv_l + vm1.x;
+            float v3 = o_acc[dt1][r_off + 1] * inv_l + vm1.y;
+
+            float amax = fmaxf(fmaxf(fabsf(v0), fabsf(v1)), fmaxf(fabsf(v2), fabsf(v3)));
+            amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, 1));
+            amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, 2));
+
+            uint8_t sf_b = f32_to_ue4m3(amax * igs_div6);
+            float eff = ue4m3_to_f32(sf_b);
+            float inv_s = (eff > 1e-12f) ? (input_global_scale / eff) : 0.0f;
+
+            uint32_t bl = static_cast<uint32_t>(f32x2_to_e2m1x2(v0 * inv_s, v1 * inv_s));
+            uint32_t bh_b = static_cast<uint32_t>(f32x2_to_e2m1x2(v2 * inv_s, v3 * inv_s));
+
+            uint32_t p0 = __shfl_sync(0xffffffffu, bl, base_lane + 0)
+                        | (__shfl_sync(0xffffffffu, bl, base_lane + 1) << 8)
+                        | (__shfl_sync(0xffffffffu, bl, base_lane + 2) << 16)
+                        | (__shfl_sync(0xffffffffu, bl, base_lane + 3) << 24);
+            uint32_t p1 = __shfl_sync(0xffffffffu, bh_b, base_lane + 0)
+                        | (__shfl_sync(0xffffffffu, bh_b, base_lane + 1) << 8)
+                        | (__shfl_sync(0xffffffffu, bh_b, base_lane + 2) << 16)
+                        | (__shfl_sync(0xffffffffu, bh_b, base_lane + 3) << 24);
+
+            if (t4 == (b16 >> 1)) {
+                if ((b16 & 1) == 0) my_p0 = make_uint2(p0, p1);
+                else                my_p1 = make_uint2(p0, p1);
+            }
+            if (b16 < 4) sf_lo |= (static_cast<uint32_t>(sf_b) << (b16 * 8));
+            else         sf_hi |= (static_cast<uint32_t>(sf_b) << ((b16 - 4) * 8));
+        }
+        *reinterpret_cast<uint4*>(O_fp4 + static_cast<int64_t>(global_row) * row_stride_b + bh * 64 + t4 * 16) =
+            make_uint4(my_p0.x, my_p0.y, my_p1.x, my_p1.y);
+        if (t4 == 0) {
+            *reinterpret_cast<uint32_t*>(O_sf_swiz + swizzle_32_4_4_offset_vsqa(global_row, bh * 8, k_tiles)) = sf_lo;
+            *reinterpret_cast<uint32_t*>(O_sf_swiz + swizzle_32_4_4_offset_vsqa(global_row, bh * 8 + 4, k_tiles)) = sf_hi;
         }
     };
-    write_o_tile(qA_tok0, qA_tok1, oA, lA0, lA1);
-    write_o_tile(qB_tok0, qB_tok1, oB, lB0, lB1);
+
+    const int row_base = q_blk * 128;
+    quant_write_row(row_base + q_tok0, 0, (l0 > 0.0f) ? (P_SCALE_INV / l0) : 0.0f);
+    quant_write_row(row_base + q_tok1, 2, (l1 > 0.0f) ? (P_SCALE_INV / l1) : 0.0f);
 }
 
 // ----------------------------------------------------------------------------
@@ -993,17 +1402,96 @@ torch::Tensor vsqa_v6_sla_128x64(
         : nullptr;
 
     dim3 grid(num_q128, bh);
-    vsqa_v6_sla_128x64_kernel<3><<<grid, 128>>>(
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    vsqa_v6_sla_128x64_kernel<3, false><<<grid, 128, 0, stream>>>(
         q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
         k_fp4.data_ptr<uint8_t>(), k_sf.data_ptr<uint8_t>(),
         v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
         vm_ptr,
         topk_idx.data_ptr<int32_t>(),
         reinterpret_cast<__nv_bfloat16*>(out.data_ptr<at::BFloat16>()),
-        num_q128, num_k64, topk_k64, static_cast<float>(sm_scale)
+        nullptr, nullptr,
+        bh, num_q128, num_k64, topk_k64, static_cast<float>(sm_scale), 1.0f
     );
     TORCH_CHECK(cudaGetLastError() == cudaSuccess);
     return out;
+}
+
+std::vector<torch::Tensor> vsqa_v7_sla_128x64_quant_nvfp4_variant(
+    torch::Tensor q_fp4,
+    torch::Tensor q_sf,
+    torch::Tensor k_fp4,
+    torch::Tensor k_sf,
+    torch::Tensor v_fp4,
+    torch::Tensor v_sf,
+    c10::optional<torch::Tensor> v_mean_opt,
+    torch::Tensor topk_idx,
+    double sm_scale,
+    double input_global_scale,
+    int variant
+) {
+    int bh = topk_idx.size(0);
+    int num_q128 = topk_idx.size(1);
+    int topk_k64 = topk_idx.size(2);
+    int num_k64 = v_fp4.size(1);
+    int N = num_q128 * 128;
+    int K_sf = bh * 8;
+    auto o_fp4 = torch::empty({N, bh * 64}, q_fp4.options().dtype(torch::kUInt8));
+    auto o_sf  = torch::empty({N, K_sf}, q_fp4.options().dtype(torch::kFloat8_e4m3fn));
+    const __nv_bfloat16* vm_ptr = v_mean_opt.has_value()
+        ? reinterpret_cast<const __nv_bfloat16*>(v_mean_opt.value().data_ptr<at::BFloat16>())
+        : nullptr;
+
+    dim3 grid(num_q128, bh);
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    const uint8_t* qp = q_fp4.data_ptr<uint8_t>();
+    const uint8_t* qsf = q_sf.data_ptr<uint8_t>();
+    const uint8_t* kp = k_fp4.data_ptr<uint8_t>();
+    const uint8_t* ksf = k_sf.data_ptr<uint8_t>();
+    const uint8_t* vp = v_fp4.data_ptr<uint8_t>();
+    const uint8_t* vsf = v_sf.data_ptr<uint8_t>();
+    const int32_t* tki = topk_idx.data_ptr<int32_t>();
+    uint8_t* op = o_fp4.data_ptr<uint8_t>();
+    uint8_t* osf = reinterpret_cast<uint8_t*>(o_sf.data_ptr());
+    float sc = static_cast<float>(sm_scale);
+    float igs = static_cast<float>(input_global_scale);
+
+    if (variant == 0) {
+        vsqa_v6_sla_128x64_kernel<3, true, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, nullptr, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    } else if (variant == 1) {
+        vsqa_v6_sla_128x64_kernel<4, true, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, nullptr, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    } else if (variant == 2) {
+        vsqa_v7_8w1q_sla_128x64_kernel<3, 16, 2><<<grid, 256, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    } else if (variant == 3) {
+        vsqa_v6_sla_128x64_kernel<3, true, 32><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, nullptr, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    } else if (variant == 4) {
+        vsqa_v7_8w1q_sla_128x64_kernel<3, 32, 2><<<grid, 256, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    } else if (variant == 5) {
+        vsqa_v6_sla_128x64_kernel<3, true, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, nullptr, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    } else if (variant == 6) {
+        vsqa_v7_8w1q_sla_128x64_kernel<3, 64, 2><<<grid, 256, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    } else {
+        vsqa_v6_sla_128x64_kernel<4, true, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, nullptr, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
+    }
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess);
+    return {o_fp4.view(torch::kFloat4_e2m1fn_x2), o_sf};
+}
+
+std::vector<torch::Tensor> vsqa_v6_sla_128x64_quant_nvfp4(
+    torch::Tensor q_fp4,
+    torch::Tensor q_sf,
+    torch::Tensor k_fp4,
+    torch::Tensor k_sf,
+    torch::Tensor v_fp4,
+    torch::Tensor v_sf,
+    c10::optional<torch::Tensor> v_mean_opt,
+    torch::Tensor topk_idx,
+    double sm_scale,
+    double input_global_scale
+) {
+    return vsqa_v7_sla_128x64_quant_nvfp4_variant(
+        q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean_opt, topk_idx, sm_scale, input_global_scale, 5
+    );
 }
 
 } // namespace open_vsqa
@@ -1013,4 +1501,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("quant_transpose_v_nvfp4", &open_vsqa::quant_transpose_v_nvfp4, "Transposed NVFP4 quant/pack for V");
     m.def("vsqa_fine_nvfp4_variant", &open_vsqa::vsqa_fine_nvfp4_variant, "Native sm_120a NVFP4 sparse attention v5 variants");
     m.def("vsqa_v6_sla_128x64", &open_vsqa::vsqa_v6_sla_128x64, "v6 Quality-Maximized 128x64 SLA + Per-16 P Scale + Smooth-V Epilogue");
+    m.def("vsqa_v6_sla_128x64_quant_nvfp4", &open_vsqa::vsqa_v6_sla_128x64_quant_nvfp4, "v6 SLA with direct fused head-transpose NVFP4 + SWIZZLE_32_4_4 epilogue");
+    m.def("vsqa_v7_sla_128x64_quant_nvfp4_variant", &open_vsqa::vsqa_v7_sla_128x64_quant_nvfp4_variant, "v7 SLA variants (4w2q/8w1q x 3/4-stage x per-16/32/64 P scale)");
 }

@@ -80,6 +80,27 @@ class NVFP4LinearParams:
     igs: float
 
 
+@dataclass
+class CrossAttnKVCache:
+    k_pads: torch.Tensor        # [40, 40, L_pad, 128] bf16
+    v_t_pads: torch.Tensor      # [40, 40, 128, L_pad] bf16
+    pad_meta_i32: torch.Tensor  # [2] int32 on CUDA: [L_eff, pad_idx]
+    pad_log_f32: torch.Tensor   # [1] float32 on CUDA: [pad_log_weight]
+    L_pad: int
+    cache_id: int
+
+
+_KV_CACHE_COUNTER = 0
+_SHARED_GRAPH_POOL = None
+
+
+def _get_shared_graph_pool():
+    global _SHARED_GRAPH_POOL
+    if _SHARED_GRAPH_POOL is None:
+        _SHARED_GRAPH_POOL = torch.cuda.graph_pool_handle()
+    return _SHARED_GRAPH_POOL
+
+
 class LightWan22Block:
     """Single Wan2.2-A14B DiT Block running 100% NVFP4 Linears + Open-VSQA v6 (128x64 Smooth-K/V + Per-16 P)."""
 
@@ -132,14 +153,21 @@ class LightWan22Block:
         self.ffn0 = load_nvfp4("ffn.0")
         self.ffn2 = load_nvfp4("ffn.2")
 
-    def precompute_cross_kv(self, context_bf16: torch.Tensor, dit_ops_mod) -> Tuple[torch.Tensor, torch.Tensor]:
+    def precompute_cross_kv_into(
+        self,
+        context_bf16: torch.Tensor,
+        dit_ops_mod,
+        L_eff: int,
+        k_pad_dst: torch.Tensor,    # [40, L_pad, 128] pre-zeroed
+        v_t_pad_dst: torch.Tensor,  # [40, 128, L_pad] pre-zeroed
+    ) -> None:
         L_txt = context_bf16.shape[0]
         ck_fp4, ck_sf = dit_ops_mod.quant_bf16_to_nvfp4_swizzled(
             context_bf16, None, 1.0, self.ca_k.igs, False
         )
         k_raw = torch._scaled_mm(ck_fp4, self.ca_k.w_fp4_t, scale_a=ck_sf, scale_b=self.ca_k.w_sf_swiz, out_dtype=torch.bfloat16)
         k_txt = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(k_raw, self.ca_k.bias, self.ca_norm_k, self.ca_k.alpha, 1e-6)
-        k_txt = k_txt.view(1, L_txt, 40, 128).transpose(1, 2).contiguous()
+        k_txt = k_txt.view(L_txt, 40, 128).transpose(0, 1)  # [40, L_txt, 128]
 
         if abs(self.ca_v.igs - self.ca_k.igs) < 1e-6:
             cv_fp4, cv_sf = ck_fp4, ck_sf
@@ -148,28 +176,36 @@ class LightWan22Block:
                 context_bf16, None, 1.0, self.ca_v.igs, False
             )
         v_raw = torch._scaled_mm(cv_fp4, self.ca_v.w_fp4_t, scale_a=cv_sf, scale_b=self.ca_v.w_sf_swiz, out_dtype=torch.bfloat16)
-        v_txt = (v_raw * self.ca_v.alpha + self.ca_v.bias).view(1, L_txt, 40, 128).transpose(1, 2).contiguous()
-        return k_txt, v_txt
+        v_txt = (v_raw * self.ca_v.alpha + self.ca_v.bias).view(L_txt, 40, 128).transpose(0, 1)  # [40, L_txt, 128]
+
+        k_pad_dst[:, :L_eff, :].copy_(k_txt[:, :L_eff, :])
+        v_t_pad_dst[:, :, :L_eff].copy_(v_txt[:, :L_eff, :].transpose(1, 2))
 
     def forward(
         self,
         x: torch.Tensor,          # [N, 5120] bf16, IN-PLACE updated (native 1D raster order!)
-        e0: torch.Tensor,         # [6, 5120] float32
+        x_fp4: torch.Tensor,      # [N, 2560] fp4x2 pre-quantized for sa_qkv
+        x_sf: torch.Tensor,       # [N, 320] fp8 swizzled scales for sa_qkv
+        gate_msa: torch.Tensor,   # [5120] bf16
+        shift_mlp: torch.Tensor,  # [5120] bf16
+        scale_mlp: torch.Tensor,  # [5120] bf16
+        gate_mlp: torch.Tensor,   # [5120] bf16
+        next_msa: Optional[Tuple[torch.Tensor, torch.Tensor, float]],  # (shift, scale, igs) of next block
         rope_cos: torch.Tensor,   # [N, 64] float32
         rope_sin: torch.Tensor,   # [N, 64] float32
-        k_txt: torch.Tensor,      # [1, 40, L_txt, 128] bf16
-        v_txt: torch.Tensor,      # [1, 40, L_txt, 128] bf16
+        k_pad: torch.Tensor,      # [40, L_pad, 128] bf16
+        v_t_pad: torch.Tensor,    # [40, 128, L_pad] bf16
+        pad_meta_i32: torch.Tensor,  # [2] int32 on CUDA: [L_eff, pad_idx]
+        pad_log_f32: torch.Tensor,   # [1] float32 on CUDA: [pad_log_weight]
         topk_k64: int,
         vsqa_mod,
         dit_ops_mod,
         attn_mode: str = "vsqa",  # "vsqa" | "sparse_bf16" | "dense_fa2"
         stage_timers: Optional[Dict[str, float]] = None,
-    ) -> torch.Tensor:
+        vsqa_variant: int = 5,
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
         N = x.shape[0]
         sm_scale = 128.0 ** -0.5
-
-        e_blk = (self.modulation + e0).to(torch.bfloat16)
-        shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = e_blk.unbind(0)
 
         def _rec():
             if stage_timers is None:
@@ -187,9 +223,6 @@ class LightWan22Block:
 
         # ---- 1. Self-Attention (1 Fused QKV NVFP4 GEMM!) ----
         t0 = _rec()
-        x_fp4, x_sf = dit_ops_mod.fused_adaln_quant_nvfp4(
-            x, shift_msa, scale_msa, 1e-6, self.sa_igs_common, True
-        )
         qkv_raw = torch._scaled_mm(
             x_fp4, self.sa_qkv_w_t, scale_a=x_sf, scale_b=self.sa_qkv_sf, out_dtype=torch.bfloat16
         )
@@ -197,7 +230,8 @@ class LightWan22Block:
 
         t0 = _rec()
         if attn_mode == "vsqa":
-            # v6: Exact LightWan2.2 1D (BLKQ=128, BLKK=64) SLA + Smooth-K + Smooth-V + Per-16 P!
+            # v6: Exact LightWan2.2 1D (BLKQ=128, BLKK=64) SLA + Smooth-K + Smooth-V + Per-16 P
+            # + EXP-720p WIN #3: Direct fused NVFP4 output epilogue (zero 786MB o_heads write/read!)
             q_fp4, q_sf, q_pool = dit_ops_mod.fused_q_rmsnorm_rope_pool128_quant(
                 qkv_raw, 0, self.sa_q_bias, self.sa_norm_q, rope_cos, rope_sin, self.sa_alpha_q, 1e-6
             )
@@ -210,16 +244,15 @@ class LightWan22Block:
             _acc("sa_prep_ms", t0)
 
             t0 = _rec()
-            sc = torch.bmm(q_pool, k_pool_centered.transpose(-2, -1)) * sm_scale
+            # Drop redundant `* sm_scale` before topk (positive constant doesn't change topk indices!)
+            sc = torch.bmm(q_pool, k_pool_centered.transpose(-2, -1))
             _, topk_idx = torch.topk(sc, k=topk_k64, dim=-1, sorted=False)
-            o_heads = vsqa_mod.vsqa_v6_sla_128x64(
+            o_fp4, o_sf = vsqa_mod.vsqa_v7_sla_128x64_quant_nvfp4_variant(
                 q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean,
-                topk_idx.to(torch.int32).contiguous(), sm_scale
+                topk_idx.to(torch.int32), sm_scale, self.sa_o.igs, vsqa_variant
             )
             _acc("sa_vsqa_ms", t0)
-
             t0 = _rec()
-            o_fp4, o_sf = dit_ops_mod.fused_head_transpose_quant_nvfp4(o_heads, self.sa_o.igs)
         elif attn_mode == "sparse_bf16":
             # Open-source BF16 Block-Sparse baseline: EXACT same 1D (128x64) centered SLA routing,
             # computed in exact BF16 via FlashAttention-2 on gathered KV blocks (no NVFP4 attention)!
@@ -286,45 +319,48 @@ class LightWan22Block:
             t0 = _rec()
 
         o_raw = torch._scaled_mm(o_fp4, self.sa_o.w_fp4_t, scale_a=o_sf, scale_b=self.sa_o.w_sf_swiz, out_dtype=torch.bfloat16)
-        dit_ops_mod.fused_alpha_bias_gate_residual(x, o_raw, self.sa_o.bias, gate_msa, self.sa_o.alpha)
+        # EXP-720p WIN #1: Fused SA residual + norm3 + NVFP4 quant (1 pass over x!)
+        xc_fp4, xc_sf = dit_ops_mod.fused_residual_adaln_quant_nvfp4(
+            x, o_raw, self.sa_o.bias, gate_msa, self.sa_o.alpha,
+            self.norm3_b, self.norm3_w, 1e-6, self.ca_q.igs, False
+        )
         _acc("sa_out_ms", t0)
 
-        # ---- 2. Cross-Attention ----
+        # ---- 2. Cross-Attention (EXP-720p WIN #2: Fused Q-RMSNorm + Exact Pad-Folded MMA + Fused NVFP4 Quant!) ----
         t0 = _rec()
-        xc_fp4, xc_sf = dit_ops_mod.fused_adaln_quant_nvfp4(
-            x, self.norm3_b, self.norm3_w, 1e-6, self.ca_q.igs, False
-        )
         cq_raw = torch._scaled_mm(xc_fp4, self.ca_q.w_fp4_t, scale_a=xc_sf, scale_b=self.ca_q.w_sf_swiz, out_dtype=torch.bfloat16)
-        cq = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(
-            cq_raw, self.ca_q.bias, self.ca_norm_q, self.ca_q.alpha, 1e-6
-        )
-        cq_h = cq.view(1, N, 40, 128).transpose(1, 2)
-        with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.FLASH_ATTENTION):
-            ca_h = F.scaled_dot_product_attention(cq_h, k_txt, v_txt)
-        ca_flat = ca_h.transpose(1, 2)
-        if not ca_flat.is_contiguous():
-            ca_flat = ca_flat.contiguous()
-        ca_fp4, ca_sf = dit_ops_mod.quant_bf16_to_nvfp4_swizzled(
-            ca_flat.view(N, 5120), None, 1.0, self.ca_o.igs, False
+        ca_fp4, ca_sf = dit_ops_mod.fused_cross_attn_rmsnorm_padfold_quant_nvfp4_dev(
+            cq_raw, self.ca_q.bias, self.ca_norm_q, self.ca_q.alpha, 1e-6,
+            k_pad, v_t_pad, pad_meta_i32, pad_log_f32, sm_scale, self.ca_o.igs
         )
         co_raw = torch._scaled_mm(ca_fp4, self.ca_o.w_fp4_t, scale_a=ca_sf, scale_b=self.ca_o.w_sf_swiz, out_dtype=torch.bfloat16)
-        dit_ops_mod.fused_alpha_bias_gate_residual(x, co_raw, self.ca_o.bias, None, self.ca_o.alpha)
+        # EXP-720p WIN #1: Fused CA residual + FFN AdaLN + NVFP4 quant (1 pass over x!)
+        xf_fp4, xf_sf = dit_ops_mod.fused_residual_adaln_quant_nvfp4(
+            x, co_raw, self.ca_o.bias, None, self.ca_o.alpha,
+            shift_mlp, scale_mlp, 1e-6, self.ffn0.igs, True
+        )
         _acc("cross_attn_ms", t0)
 
         # ---- 3. FFN ----
         t0 = _rec()
-        xf_fp4, xf_sf = dit_ops_mod.fused_adaln_quant_nvfp4(
-            x, shift_mlp, scale_mlp, 1e-6, self.ffn0.igs, True
-        )
         h_raw = torch._scaled_mm(xf_fp4, self.ffn0.w_fp4_t, scale_a=xf_sf, scale_b=self.ffn0.w_sf_swiz, out_dtype=torch.bfloat16)
         h_fp4, h_sf = dit_ops_mod.quant_bf16_to_nvfp4_swizzled(
             h_raw, self.ffn0.bias, self.ffn0.alpha, self.ffn2.igs, True
         )
         y_raw = torch._scaled_mm(h_fp4, self.ffn2.w_fp4_t, scale_a=h_sf, scale_b=self.ffn2.w_sf_swiz, out_dtype=torch.bfloat16)
-        dit_ops_mod.fused_alpha_bias_gate_residual(x, y_raw, self.ffn2.bias, gate_mlp, self.ffn2.alpha)
+        if next_msa is not None:
+            # EXP-720p WIN #1: Fused FFN residual + NEXT block SA AdaLN + NVFP4 quant (1 pass over x!)
+            next_shift_msa, next_scale_msa, next_sa_igs = next_msa
+            next_x_fp4, next_x_sf = dit_ops_mod.fused_residual_adaln_quant_nvfp4(
+                x, y_raw, self.ffn2.bias, gate_mlp, self.ffn2.alpha,
+                next_shift_msa, next_scale_msa, 1e-6, next_sa_igs, True
+            )
+        else:
+            dit_ops_mod.fused_alpha_bias_gate_residual(x, y_raw, self.ffn2.bias, gate_mlp, self.ffn2.alpha)
+            next_x_fp4, next_x_sf = None, None
         _acc("ffn_ms", t0)
 
-        return x
+        return x, next_x_fp4, next_x_sf
 
 
 class LightWan22Expert:
@@ -356,47 +392,111 @@ class LightWan22Expert:
 
             self.blocks = [LightWan22Block(f, f"blocks.{i}", dit_ops_mod, device=device) for i in range(40)]
 
+        # Precompute sinusoidal timestep frequencies on GPU (zero allocs inside CUDA Graph!)
+        half = 128
+        self._sin_freqs = torch.pow(
+            10000.0,
+            -torch.arange(half, device=device, dtype=torch.float64) / half,
+        ).contiguous()
+        self._graphs: Dict[Tuple, dict] = {}
+
         torch.cuda.synchronize()
         print(f"Loaded {os.path.basename(safetensors_path)} (40 NVFP4 blocks) in {time.perf_counter() - t0:.2f}s")
 
-    def precompute_prompt_kv(self, raw_context: torch.Tensor, dit_ops_mod) -> List[Tuple[torch.Tensor, torch.Tensor]]:
+    def precompute_prompt_kv(
+        self, raw_context: torch.Tensor, dit_ops_mod, seq_len: int = 512
+    ) -> CrossAttnKVCache:
+        global _KV_CACHE_COUNTER
         c = F.linear(raw_context.squeeze(0), self.txt0_w, self.txt0_b)
         c = F.gelu(c, approximate="tanh")
         c = F.linear(c, self.txt2_w, self.txt2_b).contiguous()
-        return [blk.precompute_cross_kv(c, dit_ops_mod) for blk in self.blocks]
+        L_txt = c.shape[0]
 
-    @torch.no_grad()
-    def forward(
+        # Exact log-weighted pad folding: rows [seq_len..511] are identical zero-pad UMT5 tokens!
+        if seq_len < L_txt:
+            L_eff = seq_len + 1
+            pad_idx = seq_len
+            pad_log_weight = math.log(float(L_txt - seq_len))
+        else:
+            L_eff = L_txt
+            pad_idx = -1
+            pad_log_weight = 0.0
+
+        # Power-of-2 bucketed L_pad so 1 captured CUDA Graph (L_pad=64) handles all prompts <= 63 tokens!
+        if L_eff <= 64:
+            L_pad = 64
+        elif L_eff <= 128:
+            L_pad = 128
+        elif L_eff <= 256:
+            L_pad = 256
+        else:
+            L_pad = 512
+
+        k_pads = torch.zeros((40, 40, L_pad, 128), device=self.device, dtype=torch.bfloat16)
+        v_t_pads = torch.zeros((40, 40, 128, L_pad), device=self.device, dtype=torch.bfloat16)
+        for i, blk in enumerate(self.blocks):
+            blk.precompute_cross_kv_into(c, dit_ops_mod, L_eff, k_pads[i], v_t_pads[i])
+
+        pad_meta_i32 = torch.tensor([L_eff, pad_idx], device=self.device, dtype=torch.int32)
+        pad_log_f32 = torch.tensor([pad_log_weight], device=self.device, dtype=torch.float32)
+        _KV_CACHE_COUNTER += 1
+        return CrossAttnKVCache(
+            k_pads=k_pads,
+            v_t_pads=v_t_pads,
+            pad_meta_i32=pad_meta_i32,
+            pad_log_f32=pad_log_f32,
+            L_pad=L_pad,
+            cache_id=_KV_CACHE_COUNTER,
+        )
+
+    def _forward_eager(
         self,
-        latents: torch.Tensor,
-        timestep: float,
-        kv_cache: List[Tuple[torch.Tensor, torch.Tensor]],
+        latents_bf16: torch.Tensor,
+        t_tensor: torch.Tensor,
+        k_pads: torch.Tensor,
+        v_t_pads: torch.Tensor,
+        pad_meta_i32: torch.Tensor,
+        pad_log_f32: torch.Tensor,
         rope_cos: torch.Tensor,
         rope_sin: torch.Tensor,
         topk_k64: int,
         vsqa_mod,
         dit_ops_mod,
-        attn_mode: str = "vsqa",  # "vsqa" | "sparse_bf16" | "dense_fa2"
+        attn_mode: str = "vsqa",
         stage_timers: Optional[Dict[str, float]] = None,
+        vsqa_variant: int = 5,
     ) -> torch.Tensor:
-        x5 = F.conv3d(latents.to(torch.bfloat16), self.patch_w, self.patch_b, stride=(1, 2, 2))
+        x5 = F.conv3d(latents_bf16, self.patch_w, self.patch_b, stride=(1, 2, 2))
         _, C, T, Hp, Wp = x5.shape
         N = T * Hp * Wp
         # Native 1D raster order [T, Hp, Wp, C] -> [N, C] (exact match to LightWan2.2 SLA!)
         x = x5.squeeze(0).permute(1, 2, 3, 0).contiguous().view(N, C)
 
-        t_tensor = torch.tensor([timestep], device=self.device, dtype=torch.float32)
-        t_emb = wan_sinusoidal_embedding_1d(256, t_tensor)
+        sinusoid = torch.outer(t_tensor.to(torch.float64), self._sin_freqs)
+        t_emb = torch.cat([torch.cos(sinusoid), torch.sin(sinusoid)], dim=1).to(torch.float32)
         e = F.linear(F.silu(F.linear(t_emb, self.t0_w, self.t0_b)), self.t2_w, self.t2_b)
         e0 = F.linear(F.silu(e), self.tp_w, self.tp_b).view(6, 5120)
 
+        e_blks = [(blk.modulation + e0).to(torch.bfloat16).unbind(0) for blk in self.blocks]
+        x_fp4, x_sf = dit_ops_mod.fused_adaln_quant_nvfp4(
+            x, e_blks[0][0], e_blks[0][1], 1e-6, self.blocks[0].sa_igs_common, True
+        )
         for i, blk in enumerate(self.blocks):
-            k_txt, v_txt = kv_cache[i]
-            x = blk.forward(
-                x, e0, rope_cos, rope_sin, k_txt, v_txt,
+            _, _, gate_msa, shift_mlp, scale_mlp, gate_mlp = e_blks[i]
+            next_msa = (
+                (e_blks[i + 1][0], e_blks[i + 1][1], self.blocks[i + 1].sa_igs_common)
+                if i < 39 else None
+            )
+            x, x_fp4, x_sf = blk.forward(
+                x, x_fp4, x_sf,
+                gate_msa, shift_mlp, scale_mlp, gate_mlp,
+                next_msa,
+                rope_cos, rope_sin,
+                k_pads[i], v_t_pads[i], pad_meta_i32, pad_log_f32,
                 topk_k64, vsqa_mod, dit_ops_mod,
                 attn_mode=attn_mode,
                 stage_timers=stage_timers,
+                vsqa_variant=vsqa_variant,
             )
 
         e_h = (self.head_mod + e).to(torch.bfloat16)
@@ -412,6 +512,108 @@ class LightWan22Expert:
             .view(1, 16, T, Hp * 2, Wp * 2)
         )
         return out
+
+    @torch.no_grad()
+    def forward(
+        self,
+        latents: torch.Tensor,
+        timestep: float,
+        kv_cache: CrossAttnKVCache,
+        rope_cos: torch.Tensor,
+        rope_sin: torch.Tensor,
+        topk_k64: int,
+        vsqa_mod,
+        dit_ops_mod,
+        attn_mode: str = "vsqa",  # "vsqa" | "sparse_bf16" | "dense_fa2"
+        stage_timers: Optional[Dict[str, float]] = None,
+        use_cuda_graph: bool = False,
+        vsqa_variant: int = 5,
+    ) -> torch.Tensor:
+        if not (use_cuda_graph and attn_mode == "vsqa" and stage_timers is None):
+            t_tensor = torch.tensor([timestep], device=self.device, dtype=torch.float32)
+            return self._forward_eager(
+                latents.to(torch.bfloat16), t_tensor,
+                kv_cache.k_pads, kv_cache.v_t_pads, kv_cache.pad_meta_i32, kv_cache.pad_log_f32,
+                rope_cos, rope_sin, topk_k64, vsqa_mod, dit_ops_mod,
+                attn_mode=attn_mode, stage_timers=stage_timers, vsqa_variant=vsqa_variant,
+            )
+
+        _, _, T, H_l, W_l = latents.shape
+        g_key = (T, H_l, W_l, kv_cache.L_pad, topk_k64, vsqa_variant)
+        entry = self._graphs.get(g_key)
+        if entry is None:
+            g_lat = torch.empty((1, 16, T, H_l, W_l), device=self.device, dtype=torch.bfloat16)
+            g_t = torch.empty((1,), device=self.device, dtype=torch.float32)
+            g_k_pads = torch.empty_like(kv_cache.k_pads)
+            g_v_t_pads = torch.empty_like(kv_cache.v_t_pads)
+            g_pad_meta = torch.empty_like(kv_cache.pad_meta_i32)
+            g_pad_log = torch.empty_like(kv_cache.pad_log_f32)
+            g_rope_cos = rope_cos.clone()
+            g_rope_sin = rope_sin.clone()
+
+            g_lat.copy_(latents)
+            g_t.fill_(float(timestep))
+            g_k_pads.copy_(kv_cache.k_pads)
+            g_v_t_pads.copy_(kv_cache.v_t_pads)
+            g_pad_meta.copy_(kv_cache.pad_meta_i32)
+            g_pad_log.copy_(kv_cache.pad_log_f32)
+
+            s = torch.cuda.Stream()
+            s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                for _ in range(2):
+                    _ = self._forward_eager(
+                        g_lat, g_t, g_k_pads, g_v_t_pads, g_pad_meta, g_pad_log,
+                        g_rope_cos, g_rope_sin, topk_k64, vsqa_mod, dit_ops_mod,
+                        attn_mode="vsqa", stage_timers=None, vsqa_variant=vsqa_variant,
+                    )
+            torch.cuda.current_stream().wait_stream(s)
+            torch.cuda.synchronize()
+
+            g = torch.cuda.CUDAGraph()
+            pool = _get_shared_graph_pool()
+            with torch.cuda.graph(g, pool=pool, stream=s):
+                g_out = self._forward_eager(
+                    g_lat, g_t, g_k_pads, g_v_t_pads, g_pad_meta, g_pad_log,
+                    g_rope_cos, g_rope_sin, topk_k64, vsqa_mod, dit_ops_mod,
+                    attn_mode="vsqa", stage_timers=None, vsqa_variant=vsqa_variant,
+                )
+            torch.cuda.synchronize()
+
+            entry = {
+                "graph": g,
+                "g_lat": g_lat,
+                "g_t": g_t,
+                "g_k_pads": g_k_pads,
+                "g_v_t_pads": g_v_t_pads,
+                "g_pad_meta": g_pad_meta,
+                "g_pad_log": g_pad_log,
+                "g_rope_cos": g_rope_cos,
+                "g_rope_sin": g_rope_sin,
+                "rope_ptrs": (rope_cos.data_ptr(), rope_sin.data_ptr()),
+                "kv_cache_id": kv_cache.cache_id,
+                "g_out": g_out,
+            }
+            self._graphs[g_key] = entry
+            # Capture already recorded on current inputs; replay once so g_out is populated!
+            g.replay()
+            return g_out.clone()
+
+        entry["g_lat"].copy_(latents)
+        entry["g_t"].fill_(float(timestep))
+        if entry["kv_cache_id"] != kv_cache.cache_id:
+            entry["g_k_pads"].copy_(kv_cache.k_pads)
+            entry["g_v_t_pads"].copy_(kv_cache.v_t_pads)
+            entry["g_pad_meta"].copy_(kv_cache.pad_meta_i32)
+            entry["g_pad_log"].copy_(kv_cache.pad_log_f32)
+            entry["kv_cache_id"] = kv_cache.cache_id
+        r_ptrs = (rope_cos.data_ptr(), rope_sin.data_ptr())
+        if entry["rope_ptrs"] != r_ptrs:
+            entry["g_rope_cos"].copy_(rope_cos)
+            entry["g_rope_sin"].copy_(rope_sin)
+            entry["rope_ptrs"] = r_ptrs
+        entry["graph"].replay()
+        return entry["g_out"].clone()
 
 
 class OpenVSQAVideoEngine:
@@ -432,6 +634,7 @@ class OpenVSQAVideoEngine:
         self.device = device
         self.vsqa_mod = vsqa_mod
         self.dit_ops_mod = dit_ops_mod
+        torch.backends.cudnn.benchmark = True
 
         print("Loading UMT5-XXL tokenizer & text encoder...")
         self.tokenizer = AutoTokenizer.from_pretrained(wan_base_dir, subfolder="tokenizer")
@@ -456,7 +659,7 @@ class OpenVSQAVideoEngine:
         return self._rope_cache[key]
 
     @torch.no_grad()
-    def encode_prompt(self, prompt: str, max_seq_len: int = 512) -> torch.Tensor:
+    def encode_prompt_with_len(self, prompt: str, max_seq_len: int = 512) -> Tuple[torch.Tensor, int]:
         import html
         import re
         import ftfy
@@ -470,7 +673,12 @@ class OpenVSQAVideoEngine:
         seq_len = int(mask.sum().item())
         emb = self.text_encoder(ids, mask).last_hidden_state
         emb[:, seq_len:, :] = 0.0
-        return emb.to(torch.bfloat16).contiguous()
+        return emb.to(torch.bfloat16).contiguous(), seq_len
+
+    @torch.no_grad()
+    def encode_prompt(self, prompt: str, max_seq_len: int = 512) -> torch.Tensor:
+        emb, _ = self.encode_prompt_with_len(prompt, max_seq_len=max_seq_len)
+        return emb
 
     @torch.no_grad()
     def decode_taehv(self, latents_ncthw: torch.Tensor) -> np.ndarray:
@@ -502,6 +710,8 @@ class OpenVSQAVideoEngine:
         use_dense_attn: bool = False,
         attn_mode: Optional[str] = None,  # "vsqa" | "sparse_bf16" | "dense_fa2"
         profile_stages: bool = False,
+        use_cuda_graph: bool = False,
+        vsqa_variant: int = 5,
     ) -> Tuple[np.ndarray, dict]:
         if attn_mode is None:
             attn_mode = "dense_fa2" if use_dense_attn else "vsqa"
@@ -540,9 +750,9 @@ class OpenVSQAVideoEngine:
         torch.cuda.synchronize()
         t_all_0 = time.perf_counter()
 
-        ctx = self.encode_prompt(prompt)
-        kv_high = self.expert_high.precompute_prompt_kv(ctx, self.dit_ops_mod)
-        kv_low = self.expert_low.precompute_prompt_kv(ctx, self.dit_ops_mod)
+        ctx, seq_len = self.encode_prompt_with_len(prompt)
+        kv_high = self.expert_high.precompute_prompt_kv(ctx, self.dit_ops_mod, seq_len=seq_len)
+        kv_low = self.expert_low.precompute_prompt_kv(ctx, self.dit_ops_mod, seq_len=seq_len)
         torch.cuda.synchronize()
         t_text = time.perf_counter() - t_all_0
 
@@ -550,15 +760,18 @@ class OpenVSQAVideoEngine:
         latents = torch.randn((1, 16, T, H_l, W_l), generator=gen, device=self.device, dtype=torch.float32)
 
         t_dit_0 = time.perf_counter()
-        step_times = []
+        step_events = []
         for s_idx in range(num_steps):
-            ts0 = time.perf_counter()
+            ev0 = torch.cuda.Event(enable_timing=True)
+            ev1 = torch.cuda.Event(enable_timing=True)
+            ev0.record()
             expert = experts[s_idx]
             kv = kv_high if expert is self.expert_high else kv_low
             flow_pred = expert.forward(
                 latents, timesteps[s_idx], kv, rope_cos, rope_sin,
                 topk_k64, self.vsqa_mod, self.dit_ops_mod,
                 attn_mode=attn_mode, stage_timers=stage_timers,
+                use_cuda_graph=use_cuda_graph, vsqa_variant=vsqa_variant,
             ).float()
 
             sigma = sigmas[s_idx]
@@ -568,10 +781,12 @@ class OpenVSQAVideoEngine:
                 latents = x0_pred + sigma_n * flow_pred
             else:
                 latents = x0_pred
-            torch.cuda.synchronize()
-            step_times.append(time.perf_counter() - ts0)
+            ev1.record()
+            step_events.append((ev0, ev1))
 
+        torch.cuda.synchronize()
         t_dit = time.perf_counter() - t_dit_0
+        step_times = [ev0.elapsed_time(ev1) / 1000.0 for ev0, ev1 in step_events]
 
         t_vae_0 = time.perf_counter()
         frames = self.decode_taehv(latents)
