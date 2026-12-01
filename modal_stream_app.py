@@ -60,6 +60,7 @@ image = (
     timeout=600,
     volumes={"/cache": vol},
 )
+@modal.concurrent(max_inputs=32)
 class JetStreamServer:
     @modal.enter()
     def startup(self):
@@ -102,8 +103,8 @@ class JetStreamServer:
         self.engine = OpenVSQAVideoEngine(vsqa_mod, dit_ops_mod)
         # Lazy-loaded on first TurboDiffusion-14B live race (0s added to normal cold start!)
         self.turbo_engine = TurboDiffusion14BEngine(self.engine)
-        # Warmup once so first viewer scene is instant
-        _, self.warmup_metrics = self.engine.generate("warmup scene", resolution="480p", num_steps=3, seed=1)
+        # Warmup once (1 step) so first viewer scene is instant
+        _, self.warmup_metrics = self.engine.generate("warmup scene", resolution="480p", num_steps=1, seed=1)
         self.startup_s = round(time.perf_counter() - t0, 2)
         print(f"JetStreamServer ready in {self.startup_s}s! Warmup: {self.warmup_metrics}")
 
@@ -131,8 +132,12 @@ class JetStreamServer:
         async def index():
             return HTMLResponse(content=html_content)
 
+        @api.get("/favicon.ico")
+        async def favicon():
+            return Response(status_code=204)
+
         @api.get("/api/health")
-        def health():
+        async def health():
             return {
                 "status": "ready",
                 "gpu": self.gpu_name,
