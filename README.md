@@ -1,6 +1,6 @@
 # JETSTREAM — A Stream That Renders Itself (`[A·06]`)
 
-Open-source Blackwell (`sm_120a`) NVFP4 sparse attention (**Open-VSQA v6**: exact `128×64` SLA routing + Smooth-K + Smooth-V + Per-16 `P` scaling, `0` register spills), fused 14B NVFP4 DiT inference engine, and **live real-time self-rendering video stream** with a **Live Side-by-Side Race (`Open-VSQA` vs `Dense FA2`)** beating JetDiffusion ([arXiv:2611.33268](https://arxiv.org/abs/2611.33268)) on `1× NVIDIA RTX PRO 6000 Blackwell`.
+Open-source Blackwell (`sm_120a`) NVFP4 sparse attention (**Open-VSQA v6**: exact `128×64` SLA routing + Smooth-K + Smooth-V + Per-16 `P` scaling, `0` register spills), fused 14B NVFP4 DiT inference engine, and **live real-time self-rendering video stream** with a **Live Side-by-Side Race (`Open-VSQA v6` vs `BF16 Block-Sparse SLA` / `Dense FA2` + Published SOTA Pace Reference)** beating JetDiffusion ([arXiv:2611.33268](https://arxiv.org/abs/2611.33268)) on `1× NVIDIA RTX PRO 6000 Blackwell`.
 
 ![Open-VSQA v6 vs Dense FA2 Side-by-Side Comparison](docs/e2e_comparison_sheet.png)
 
@@ -18,7 +18,7 @@ Open-source Blackwell (`sm_120a`) NVFP4 sparse attention (**Open-VSQA v6**: exac
 ## Live Deployed Demo
 
 - **Live Self-Rendering Stream:** https://ghatnekar-saurabh--stream-renders-itself-live-jetstreams-e40ab9.us-east.modal.run
-- **Live Side-by-Side Race (`Open-VSQA v6` vs `Dense FA2`):** https://ghatnekar-saurabh--stream-renders-itself-live-jetstreams-e40ab9.us-east.modal.run/#compare
+- **Live Side-by-Side Race & SOTA Benchmark (`Open-VSQA v6` vs `BF16 Block-Sparse` / `Dense FA2` + Published JetDiffusion/LightWan2.2 Pace Bars):** https://ghatnekar-saurabh--stream-renders-itself-live-jetstreams-e40ab9.us-east.modal.run/#compare
 
 *(Serverless Modal deployment on `1× RTX-PRO-6000` with `max_containers=1` and `scaledown_window=120` — auto-scales to \$0/hr when idle.)*
 

@@ -107,4 +107,12 @@ Our v1 stage profiler (`profile_720p_3step` across 120 layers) immediately expos
   - **480p 4-step (`85%` sparse):** **`3.329 s`** (**`1.15×` real-time / `18.33 fps`**).
   - **480p 3-step (`90%` sparse, turbo):** **`2.325 s`** (**`1.64×` real-time / `26.24 fps`**).
 
+### Iteration 8 — Compare Tab Upgrade (`BF16 Block-Sparse SLA` Live Opponent + Published SOTA Pace Bars)
+- **Motivation:** JetDiffusion ([arXiv:2611.33268](https://arxiv.org/abs/2611.33268)) is closed-source (no public code or weights), so a live side-by-side JetDiffusion render is impossible. To provide both a fair **live sparse-vs-sparse ablation** and full **published SOTA context**, we upgraded `#compare` with:
+  1. **`attn_mode="sparse_bf16"` in `engine/lightwan22_engine.py` & `modal_stream_app.py`:** Runs the exact same 1D `(128, 64)` centered SLA block routing as `Open-VSQA v6`, computed in exact BF16 via chunked FlashAttention-2 on gathered KV blocks (isolating our `sm_120a` NVFP4 tensor-core kernel's pure speedup & quality parity).
+  2. **Opponent Selector (`#cmp-opponent`) in `web/index.html`:** Lets viewers race `Open-VSQA v6` live against either **BF16 Block-Sparse SLA** or **Dense FlashAttention-2** on the exact same 14B weights, prompt, and seed.
+  3. **Live Race vs Published SOTA Pace Reference Bar Chart:** Animated live bars for `Open-VSQA v6` and the chosen live opponent alongside clearly labeled dashed published reference bars for **JetDiffusion** (`11.64 s` @ 720p 3-step, RTX 5090, closed paper SOTA) and **LightWan2.2-A14B** (`12.28 s` @ 720p 3-step / `22.50 s` @ 720p 4-step / `9.10 s` @ 480p 4-step, RTX 5090, open SOTA), plus a vertical green **`1.0× Real-Time`** threshold marker (`3.81 s` @ 480p, `4.81 s` @ 720p).
+- **Verification:** Caught and fixed a 4D vs 3D shape mismatch in `sparse_bf16` passed to `fused_head_transpose_quant_nvfp4` (expects `[40, num_q128, 128, 128]` where `N = size(1) * size(2)`), verified locally on exact 480p/720p tensor shapes, and redeployed `stream-renders-itself-live` to Modal (`3.55 s`).
+
+
 

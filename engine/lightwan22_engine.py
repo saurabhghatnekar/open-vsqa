@@ -162,7 +162,7 @@ class LightWan22Block:
         topk_k64: int,
         vsqa_mod,
         dit_ops_mod,
-        use_dense_attn: bool = False,
+        attn_mode: str = "vsqa",  # "vsqa" | "sparse_bf16" | "dense_fa2"
         stage_timers: Optional[Dict[str, float]] = None,
     ) -> torch.Tensor:
         N = x.shape[0]
@@ -196,7 +196,7 @@ class LightWan22Block:
         _acc("sa_qkv_ms", t0)
 
         t0 = _rec()
-        if not use_dense_attn:
+        if attn_mode == "vsqa":
             # v6: Exact LightWan2.2 1D (BLKQ=128, BLKK=64) SLA + Smooth-K + Smooth-V + Per-16 P!
             q_fp4, q_sf, q_pool = dit_ops_mod.fused_q_rmsnorm_rope_pool128_quant(
                 qkv_raw, 0, self.sa_q_bias, self.sa_norm_q, rope_cos, rope_sin, self.sa_alpha_q, 1e-6
@@ -219,6 +219,52 @@ class LightWan22Block:
             _acc("sa_vsqa_ms", t0)
 
             t0 = _rec()
+            o_fp4, o_sf = dit_ops_mod.fused_head_transpose_quant_nvfp4(o_heads, self.sa_o.igs)
+        elif attn_mode == "sparse_bf16":
+            # Open-source BF16 Block-Sparse baseline: EXACT same 1D (128x64) centered SLA routing,
+            # computed in exact BF16 via FlashAttention-2 on gathered KV blocks (no NVFP4 attention)!
+            q_raw = qkv_raw[:, :5120].contiguous()
+            k_raw = qkv_raw[:, 5120:10240].contiguous()
+            v_raw = qkv_raw[:, 10240:].contiguous()
+            q = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(q_raw, self.sa_q_bias, self.sa_norm_q, self.sa_alpha_q, 1e-6).view(N, 40, 64, 2).float()
+            k = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(k_raw, self.sa_k_bias, self.sa_norm_k, self.sa_alpha_k, 1e-6).view(N, 40, 64, 2).float()
+            rc, rs = rope_cos.unsqueeze(1), rope_sin.unsqueeze(1)
+            q_rot = torch.stack([q[..., 0] * rc - q[..., 1] * rs, q[..., 0] * rs + q[..., 1] * rc], dim=-1).view(N, 40, 128).transpose(0, 1).to(torch.bfloat16).contiguous()
+            k_rot = torch.stack([k[..., 0] * rc - k[..., 1] * rs, k[..., 0] * rs + k[..., 1] * rc], dim=-1).view(N, 40, 128).transpose(0, 1).to(torch.bfloat16).contiguous()
+            v_h = (v_raw * self.sa_alpha_v + self.sa_v_bias).view(N, 40, 128).transpose(0, 1).contiguous()
+
+            num_q128 = N // 128
+            num_k64 = N // 64
+            q_blk = q_rot.view(40, num_q128, 128, 128)
+            k_blk = k_rot.view(40, num_k64, 64, 128)
+            v_blk = v_h.view(40, num_k64, 64, 128)
+            q_pool = q_blk.mean(dim=2)
+            k_pool = k_blk.mean(dim=2)
+            k_pool_c = k_pool - k_pool.mean(dim=1, keepdim=True)
+            _, topk_idx = torch.topk(torch.bmm(q_pool, k_pool_c.transpose(-2, -1)) * sm_scale, k=topk_k64, dim=-1, sorted=False)
+
+            o_heads = torch.empty_like(q_blk)
+            h_chunk = 4 if N > 40000 else 8
+            q_chunk = 50 if N > 40000 else 98
+            with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.FLASH_ATTENTION):
+                for h0 in range(0, 40, h_chunk):
+                    h1 = min(40, h0 + h_chunk)
+                    hc = h1 - h0
+                    kh = k_blk[h0:h1]
+                    vh = v_blk[h0:h1]
+                    for q0 in range(0, num_q128, q_chunk):
+                        q1 = min(num_q128, q0 + q_chunk)
+                        qc = q1 - q0
+                        sel = topk_idx[h0:h1, q0:q1].reshape(hc, qc * topk_k64)
+                        gidx = sel.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, 64, 128)
+                        k_sel = torch.gather(kh, 1, gidx).view(hc * qc, 1, topk_k64 * 64, 128)
+                        v_sel = torch.gather(vh, 1, gidx).view(hc * qc, 1, topk_k64 * 64, 128)
+                        q_sub = q_blk[h0:h1, q0:q1].reshape(hc * qc, 1, 128, 128)
+                        o_sub = F.scaled_dot_product_attention(q_sub, k_sel, v_sel)
+                        o_heads[h0:h1, q0:q1] = o_sub.view(hc, qc, 128, 128)
+            _acc("sa_vsqa_ms", t0)
+            t0 = _rec()
+            # fused_head_transpose_quant_nvfp4 expects 4D [40, num_q128, 128, 128] (computes N = size(1) * size(2))
             o_fp4, o_sf = dit_ops_mod.fused_head_transpose_quant_nvfp4(o_heads, self.sa_o.igs)
         else:
             q_raw = qkv_raw[:, :5120].contiguous()
@@ -330,7 +376,7 @@ class LightWan22Expert:
         topk_k64: int,
         vsqa_mod,
         dit_ops_mod,
-        use_dense_attn: bool = False,
+        attn_mode: str = "vsqa",  # "vsqa" | "sparse_bf16" | "dense_fa2"
         stage_timers: Optional[Dict[str, float]] = None,
     ) -> torch.Tensor:
         x5 = F.conv3d(latents.to(torch.bfloat16), self.patch_w, self.patch_b, stride=(1, 2, 2))
@@ -349,7 +395,7 @@ class LightWan22Expert:
             x = blk.forward(
                 x, e0, rope_cos, rope_sin, k_txt, v_txt,
                 topk_k64, vsqa_mod, dit_ops_mod,
-                use_dense_attn=use_dense_attn,
+                attn_mode=attn_mode,
                 stage_timers=stage_timers,
             )
 
@@ -454,8 +500,11 @@ class OpenVSQAVideoEngine:
         seed: int = 42,
         sample_shift: float = 5.0,
         use_dense_attn: bool = False,
+        attn_mode: Optional[str] = None,  # "vsqa" | "sparse_bf16" | "dense_fa2"
         profile_stages: bool = False,
     ) -> Tuple[np.ndarray, dict]:
+        if attn_mode is None:
+            attn_mode = "dense_fa2" if use_dense_attn else "vsqa"
         if resolution == "720p":
             num_frames, height, width = 77, 768, 1280
             T, H_l, W_l = 20, 96, 160
@@ -509,7 +558,7 @@ class OpenVSQAVideoEngine:
             flow_pred = expert.forward(
                 latents, timesteps[s_idx], kv, rope_cos, rope_sin,
                 topk_k64, self.vsqa_mod, self.dit_ops_mod,
-                use_dense_attn=use_dense_attn, stage_timers=stage_timers,
+                attn_mode=attn_mode, stage_timers=stage_timers,
             ).float()
 
             sigma = sigmas[s_idx]
@@ -536,7 +585,8 @@ class OpenVSQAVideoEngine:
             "geometry": f"{num_frames}x{height}x{width}",
             "num_steps": num_steps,
             "sparsity": sparsity,
-            "use_dense_attn": use_dense_attn,
+            "attn_mode": attn_mode,
+            "use_dense_attn": (attn_mode == "dense_fa2"),
             "text_and_kv_s": round(t_text, 3),
             "dit_total_s": round(t_dit, 3),
             "dit_per_step_s": [round(x, 3) for x in step_times],

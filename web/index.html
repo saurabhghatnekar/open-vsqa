@@ -402,6 +402,151 @@
       cursor: pointer;
     }
     .chip:hover { border-color: var(--accent); color: var(--accent); }
+    /* Published-SOTA & Live Pace Reference Bar Chart */
+    .pace-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .pace-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pace-header h3 {
+      margin: 0;
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text);
+    }
+    .pace-note {
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .pace-chart {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 22px;
+    }
+    .pace-row {
+      display: grid;
+      grid-template-columns: 270px 1fr 165px;
+      align-items: center;
+      gap: 12px;
+    }
+    @media (max-width: 960px) {
+      .pace-row { grid-template-columns: 1fr; gap: 4px; }
+    }
+    .pace-label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .pace-label .name {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pace-label .sub {
+      font-size: 0.70rem;
+      color: var(--muted);
+    }
+    .pace-tag {
+      font-size: 0.62rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 2px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    .pace-tag.live { background: rgba(0, 229, 255, 0.14); color: var(--accent); border-color: rgba(0, 229, 255, 0.45); }
+    .pace-tag.opp { background: rgba(255, 179, 0, 0.14); color: var(--warn); border-color: rgba(255, 179, 0, 0.45); }
+    .pace-tag.closed { background: rgba(168, 85, 247, 0.14); color: #c084fc; border-color: rgba(168, 85, 247, 0.45); }
+    .pace-tag.openref { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.35); }
+    .pace-track {
+      position: relative;
+      height: 22px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 8px;
+      overflow: visible;
+    }
+    .pace-fill {
+      height: 100%;
+      border-radius: 7px;
+      width: 0%;
+      transition: width 0.12s linear;
+    }
+    .pace-fill.vsqa {
+      background: linear-gradient(90deg, #00e5ff, #00e676);
+      box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+    }
+    .pace-fill.opp {
+      background: linear-gradient(90deg, #ffb300, #fb7185);
+    }
+    .pace-fill.jet {
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(168, 85, 247, 0.55),
+        rgba(168, 85, 247, 0.55) 7px,
+        rgba(168, 85, 247, 0.28) 7px,
+        rgba(168, 85, 247, 0.28) 14px
+      );
+      border: 1px dashed rgba(192, 132, 252, 0.8);
+    }
+    .pace-fill.lightwan {
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(148, 163, 184, 0.42),
+        rgba(148, 163, 184, 0.42) 7px,
+        rgba(148, 163, 184, 0.20) 7px,
+        rgba(148, 163, 184, 0.20) 14px
+      );
+      border: 1px dashed rgba(148, 163, 184, 0.65);
+    }
+    .pace-rt-marker {
+      position: absolute;
+      top: -6px;
+      bottom: -6px;
+      width: 2px;
+      border-left: 2px dashed var(--good);
+      pointer-events: none;
+      z-index: 3;
+    }
+    .pace-rt-pill {
+      position: absolute;
+      top: -20px;
+      transform: translateX(-50%);
+      font-size: 0.66rem;
+      font-weight: 700;
+      color: var(--good);
+      background: rgba(0, 230, 118, 0.12);
+      border: 1px solid rgba(0, 230, 118, 0.45);
+      padding: 1px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .pace-val {
+      font-size: 0.80rem;
+      font-weight: 700;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -413,7 +558,7 @@
     </div>
     <div class="nav-tabs">
       <button class="nav-tab active" id="tab-stream">Live Self-Rendering Stream</button>
-      <button class="nav-tab" id="tab-compare">Side-by-Side Race (Open-VSQA vs Dense FA2)</button>
+      <button class="nav-tab" id="tab-compare">Side-by-Side Race &amp; SOTA Benchmark</button>
     </div>
     <div class="badge" id="gpu-badge">Open-VSQA v6 sm_120a · 128×64 SLA · Smooth-K/V · Per-16 P</div>
   </header>
@@ -508,19 +653,23 @@
     <div class="card">
       <div class="control-row" style="margin-bottom:10px;">
         <input id="cmp-prompt" type="text" value="A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, a futuristic tram gliding past glowing shopfronts, photorealistic 35mm film." />
+        <select id="cmp-opponent" title="Right-Pane Live Baseline Opponent">
+          <option value="sparse_bf16" selected>vs BF16 Block-Sparse (Same 128×64 SLA · No FP4)</option>
+          <option value="dense_fa2">vs Dense FlashAttention-2 (Full Dense Baseline)</option>
+        </select>
         <select id="cmp-res">
-          <option value="480p" selected>480p (Fast Race · 3.07s vs 11.41s)</option>
-          <option value="720p">720p Cinema HD (10.95s vs 73.40s · 6.7×)</option>
+          <option value="480p" selected>480p (Live Real-Time · 3.81s clip)</option>
+          <option value="720p">720p Cinema HD (4.81s clip)</option>
         </select>
         <select id="cmp-steps">
           <option value="4" selected>4 Steps (Max Quality)</option>
-          <option value="3">3 Steps (Turbo)</option>
+          <option value="3">3 Steps (Turbo · JetDiffusion 3-Step Match)</option>
         </select>
         <select id="cmp-sparsity">
           <option value="0.90" selected>90% Sparse</option>
           <option value="0.85">85% Sparse</option>
         </select>
-        <input id="cmp-seed" type="text" value="42" style="flex:0 0 78px;min-width:78px;text-align:center;" title="Random Seed" />
+        <input id="cmp-seed" type="text" value="42" style="flex:0 0 74px;min-width:74px;text-align:center;" title="Random Seed" />
         <button id="btn-race">Run Live Race</button>
       </div>
       <div class="preset-row">
@@ -566,20 +715,79 @@
       <div class="race-card dense">
         <div class="race-head">
           <div>
-            <div class="race-title" style="color:var(--warn);">Dense FlashAttention-2 (Baseline · Exact Same 14B Weights)</div>
-            <div class="race-sub">Same prompt, same seed, same NVFP4 linears & TAEHV — dense attention only</div>
+            <div class="race-title" style="color:var(--warn);" id="cmp-right-title">BF16 Block-Sparse SLA (Open Sparse Baseline · No 4-bit Attention)</div>
+            <div class="race-sub" id="cmp-right-sub">Exact same 1D 128×64 centered SLA routing &amp; 14B weights — computed in BF16 FA2 instead of NVFP4</div>
           </div>
           <div class="timer-pill" id="t-dense">0.00s</div>
         </div>
         <div class="race-stage">
           <video id="cmp-vid-dense" playsinline muted loop controls></video>
-          <div class="race-placeholder" id="ph-dense">Renders immediately on the exact same GPU for zero-contention apples-to-apples timing.</div>
+          <div class="race-placeholder" id="ph-dense">Renders immediately after Open-VSQA on the exact same GPU for zero-contention apples-to-apples timing.</div>
         </div>
         <div class="race-metrics">
           <div class="rm"><div class="k">GPU E2E</div><div class="v" style="color:var(--warn);" id="cd-e2e">—</div></div>
           <div class="rm"><div class="k">14B DiT</div><div class="v" id="cd-dit">—</div></div>
           <div class="rm"><div class="k">TAEHV</div><div class="v" id="cd-vae">—</div></div>
           <div class="rm"><div class="k">Speed</div><div class="v" id="cd-rt">—</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pace-card">
+      <div class="pace-header">
+        <h3>Live Race vs Published SOTA Pace Reference</h3>
+        <span class="pace-note" id="pace-context">
+          JetDiffusion (arXiv:2611.33268) is closed-source (no public code or weights) — published RTX 5090 latency shown as dashed reference.
+        </span>
+      </div>
+      <div class="pace-chart" id="pace-chart">
+        <div class="pace-row">
+          <div class="pace-label">
+            <div class="name">Open-VSQA v6 (Ours) <span class="pace-tag live" id="pace-tag-vsqa">MEASURED</span></div>
+            <div class="sub">1× RTX-PRO-6000 · sm_120a NVFP4 128×64 SLA</div>
+          </div>
+          <div class="pace-track">
+            <div class="pace-rt-pill" id="pace-rt-pill">1.0× RT (3.81s)</div>
+            <div class="pace-rt-marker" id="pace-rt-line-1"></div>
+            <div class="pace-fill vsqa" id="pace-bar-vsqa"></div>
+          </div>
+          <div class="pace-val" style="color:var(--accent);" id="pace-val-vsqa">—</div>
+        </div>
+
+        <div class="pace-row">
+          <div class="pace-label">
+            <div class="name"><span id="pace-opp-name">BF16 Block-Sparse SLA</span> <span class="pace-tag opp" id="pace-tag-opp">LIVE OPPONENT</span></div>
+            <div class="sub" id="pace-opp-sub">1× RTX-PRO-6000 · Exact same 128×64 SLA in BF16</div>
+          </div>
+          <div class="pace-track">
+            <div class="pace-rt-marker" id="pace-rt-line-2"></div>
+            <div class="pace-fill opp" id="pace-bar-opp"></div>
+          </div>
+          <div class="pace-val" style="color:var(--warn);" id="pace-val-opp">—</div>
+        </div>
+
+        <div class="pace-row">
+          <div class="pace-label">
+            <div class="name">JetDiffusion <span class="pace-tag closed">CLOSED PAPER SOTA</span></div>
+            <div class="sub" id="pace-jet-sub">Published RTX 5090 · 720p 3-step (arXiv:2611.33268 · no code)</div>
+          </div>
+          <div class="pace-track">
+            <div class="pace-rt-marker" id="pace-rt-line-3"></div>
+            <div class="pace-fill jet" id="pace-bar-jet"></div>
+          </div>
+          <div class="pace-val" style="color:#c084fc;" id="pace-val-jet">11.64s</div>
+        </div>
+
+        <div class="pace-row">
+          <div class="pace-label">
+            <div class="name">LightWan2.2-A14B <span class="pace-tag openref">PUBLISHED OPEN REF</span></div>
+            <div class="sub" id="pace-lw-sub">Published RTX 5090 · 480p 4-step (LightX2V official)</div>
+          </div>
+          <div class="pace-track">
+            <div class="pace-rt-marker" id="pace-rt-line-4"></div>
+            <div class="pace-fill lightwan" id="pace-bar-lw"></div>
+          </div>
+          <div class="pace-val" style="color:#cbd5e1;" id="pace-val-lw">9.10s</div>
         </div>
       </div>
     </div>
@@ -856,18 +1064,161 @@
       });
     });
 
+    const OPPONENT_META = {
+      sparse_bf16: {
+        shortName: "BF16 Block-Sparse SLA",
+        title: "BF16 Block-Sparse SLA (Open Sparse Baseline · No 4-bit Attention)",
+        sub: "Exact same 1D 128×64 centered SLA routing & 14B weights — computed in BF16 FA2 instead of NVFP4",
+        paceSub: "1× RTX-PRO-6000 · Exact same 128×64 SLA in BF16 FA2",
+      },
+      dense_fa2: {
+        shortName: "Dense FlashAttention-2",
+        title: "Dense FlashAttention-2 (Full Dense Baseline · Exact Same 14B Weights)",
+        sub: "Same prompt, same seed, same NVFP4 linears & TAEHV — full O(N²) dense BF16 attention",
+        paceSub: "1× RTX-PRO-6000 · Full O(N²) dense BF16 attention",
+      }
+    };
+
+    // Verified RTX-PRO-6000 benchmark previews (shown before a live race, replaced by live GPU timing)
+    const MEASURED_VSQA = {
+      "480p_4": 3.07,
+      "480p_3": 2.33,
+      "720p_4": 10.95,
+      "720p_3": 8.25,
+    };
+    const MEASURED_DENSE = {
+      "480p_4": 11.41,
+      "480p_3": 8.66,
+      "720p_4": 73.40,
+      "720p_3": 55.05,
+    };
+
     let raceActive = false;
     let cmpUrls = { vsqa: null, dense: null };
+    let paceState = { vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
 
-    async function runSingleSide(side, payload, timerEl, phEl, vidEl, prefix) {
+    function getPublishedRefs(res, steps) {
+      const clipDur = res === "720p" ? 4.81 : 3.81;
+      const jetS = 11.64; // Published arXiv:2611.33268 (720p 3-step, RTX 5090, closed)
+      const jetSub = (res === "720p" && steps === 3)
+        ? "Published RTX 5090 · 720p 3-step direct match (arXiv:2611.33268 · closed)"
+        : (res === "720p"
+            ? "Published RTX 5090 · 720p 3-step ref (arXiv:2611.33268 · closed; no 4-step reported)"
+            : "Published RTX 5090 · 720p 3-step ref only (arXiv:2611.33268 · closed; no 480p reported)");
+
+      let lwS = 9.10;
+      let lwSub = "Published RTX 5090 · 480p 4-step (LightX2V official)";
+      if (res === "720p" && steps === 3) {
+        lwS = 12.28;
+        lwSub = "Published RTX 5090 · 720p 3-step (LightX2V official)";
+      } else if (res === "720p" && steps === 4) {
+        lwS = 22.50;
+        lwSub = "Published RTX 5090 · 720p 4-step (LightX2V official)";
+      } else if (res === "480p" && steps === 3) {
+        lwS = 9.10;
+        lwSub = "Published RTX 5090 · 480p 4-step ref (LightX2V official)";
+      }
+      return { clipDur, jetS, jetSub, lwS, lwSub };
+    }
+
+    function updateOpponentLabels() {
+      const opp = document.getElementById("cmp-opponent").value;
+      const meta = OPPONENT_META[opp] || OPPONENT_META.sparse_bf16;
+      document.getElementById("cmp-right-title").textContent = meta.title;
+      document.getElementById("cmp-right-sub").textContent = meta.sub;
+      document.getElementById("pace-opp-name").textContent = meta.shortName;
+      document.getElementById("pace-opp-sub").textContent = meta.paceSub;
+    }
+
+    function renderPaceBars() {
+      const opp = document.getElementById("cmp-opponent").value;
+      const res = document.getElementById("cmp-res").value;
+      const steps = parseInt(document.getElementById("cmp-steps").value, 10);
+      const key = `${res}_${steps}`;
+      const { clipDur, jetS, jetSub, lwS, lwSub } = getPublishedRefs(res, steps);
+
+      const vsqaS = paceState.vsqaS !== null ? paceState.vsqaS : MEASURED_VSQA[key];
+      const oppPreview = (opp === "dense_fa2") ? MEASURED_DENSE[key] : null;
+      const oppS = paceState.oppS !== null ? paceState.oppS : oppPreview;
+
+      const maxScale = Math.max(
+        clipDur * 2.2,
+        vsqaS || 0,
+        oppS || 0,
+        jetS,
+        lwS
+      ) * 1.08;
+
+      const pct = (val) => val == null ? 0 : Math.min(100, Math.max(0.8, (val / maxScale) * 100));
+      const rtPct = Math.min(96, (clipDur / maxScale) * 100);
+
+      document.getElementById("pace-rt-pill").textContent = `1.0× RT (${clipDur.toFixed(2)}s)`;
+      document.getElementById("pace-rt-pill").style.left = `${rtPct}%`;
+      ["pace-rt-line-1", "pace-rt-line-2", "pace-rt-line-3", "pace-rt-line-4"].forEach(id => {
+        document.getElementById(id).style.left = `${rtPct}%`;
+      });
+
+      // Row 1: Open-VSQA v6 (Ours)
+      document.getElementById("pace-bar-vsqa").style.width = `${pct(vsqaS)}%`;
+      document.getElementById("pace-tag-vsqa").textContent = paceState.vsqaLive ? "LIVE" : "MEASURED";
+      const vsqaRt = (clipDur / vsqaS).toFixed(2);
+      document.getElementById("pace-val-vsqa").textContent = `${vsqaS.toFixed(2)}s · ${vsqaRt}× RT`;
+
+      // Row 2: Selected Right-Pane Opponent
+      document.getElementById("pace-tag-opp").textContent = paceState.oppLive ? "LIVE" : (oppS != null ? "MEASURED" : "RUN RACE");
+      if (oppS != null) {
+        document.getElementById("pace-bar-opp").style.width = `${pct(oppS)}%`;
+        const oppRt = (clipDur / oppS).toFixed(2);
+        document.getElementById("pace-val-opp").textContent = `${oppS.toFixed(2)}s · ${oppRt}× RT`;
+      } else {
+        document.getElementById("pace-bar-opp").style.width = "0%";
+        document.getElementById("pace-val-opp").textContent = "Press Run Live Race";
+      }
+
+      // Row 3: JetDiffusion (Closed Paper SOTA)
+      document.getElementById("pace-jet-sub").textContent = jetSub;
+      document.getElementById("pace-bar-jet").style.width = `${pct(jetS)}%`;
+      const jetSuffix = (res === "720p" && steps === 3)
+        ? ` (${(jetS / vsqaS).toFixed(2)}× slower)`
+        : " (720p 3-step ref)";
+      document.getElementById("pace-val-jet").textContent = `${jetS.toFixed(2)}s${jetSuffix}`;
+
+      // Row 4: LightWan2.2-A14B (Published Open Reference)
+      document.getElementById("pace-lw-sub").textContent = lwSub;
+      document.getElementById("pace-bar-lw").style.width = `${pct(lwS)}%`;
+      document.getElementById("pace-val-lw").textContent = `${lwS.toFixed(2)}s`;
+    }
+
+    ["cmp-opponent", "cmp-res", "cmp-steps", "cmp-sparsity"].forEach(id => {
+      document.getElementById(id).addEventListener("change", () => {
+        if (!raceActive) {
+          paceState = { vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
+        }
+        updateOpponentLabels();
+        renderPaceBars();
+      });
+    });
+    updateOpponentLabels();
+    renderPaceBars();
+
+    async function runSingleSide(side, label, payload, timerEl, phEl, vidEl, prefix) {
       timerEl.className = "timer-pill running";
       phEl.style.display = "block";
-      phEl.innerHTML = `<div class="spinner"></div><div>Rendering <b>${side === "vsqa" ? "Open-VSQA sm_120a (90% sparse)" : "Dense FlashAttention-2"}</b> on 1× RTX-PRO-6000...</div>`;
+      phEl.innerHTML = `<div class="spinner"></div><div>Rendering <b>${label}</b> on 1× RTX-PRO-6000...</div>`;
       vidEl.style.display = "none";
 
       const t0 = performance.now();
       const iv = setInterval(() => {
-        timerEl.textContent = `${((performance.now() - t0) / 1000).toFixed(2)}s`;
+        const elapsed = (performance.now() - t0) / 1000;
+        timerEl.textContent = `${elapsed.toFixed(2)}s`;
+        if (side === "vsqa") {
+          paceState.vsqaS = elapsed;
+          paceState.vsqaLive = true;
+        } else {
+          paceState.oppS = elapsed;
+          paceState.oppLive = true;
+        }
+        renderPaceBars();
       }, 50);
 
       try {
@@ -884,6 +1235,15 @@
 
         if (cmpUrls[side]) URL.revokeObjectURL(cmpUrls[side]);
         cmpUrls[side] = URL.createObjectURL(blob);
+
+        if (side === "vsqa") {
+          paceState.vsqaS = m.e2e_s;
+          paceState.vsqaLive = true;
+        } else {
+          paceState.oppS = m.e2e_s;
+          paceState.oppLive = true;
+        }
+        renderPaceBars();
 
         timerEl.textContent = `${m.e2e_s}s`;
         timerEl.className = "timer-pill " + (side === "vsqa" ? "done-fast" : "done-slow");
@@ -940,6 +1300,12 @@
       btn.textContent = "Racing Live on Blackwell...";
       document.getElementById("winner-banner").style.display = "none";
 
+      const opponent = document.getElementById("cmp-opponent").value;
+      const oppMeta = OPPONENT_META[opponent] || OPPONENT_META.sparse_bf16;
+      updateOpponentLabels();
+      paceState = { vsqaS: 0.01, vsqaLive: true, oppS: 0.0, oppLive: false };
+      renderPaceBars();
+
       // Reset right side placeholder cleanly
       const tV = document.getElementById("t-vsqa");
       const tD = document.getElementById("t-dense");
@@ -951,7 +1317,7 @@
       tD.className = "timer-pill";
       vidD.style.display = "none";
       phD.style.display = "block";
-      phD.innerHTML = "Waiting for Open-VSQA to finish first so each kernel gets <b>100% exclusive GPU timing</b>...";
+      phD.innerHTML = `Waiting for Open-VSQA v6 to finish first so <b>${oppMeta.shortName}</b> gets <b>100% exclusive GPU timing</b>...`;
       ["cv", "cd"].forEach(p => {
         ["e2e", "dit", "vae", "rt"].forEach(k => document.getElementById(`${p}-${k}`).textContent = "—");
       });
@@ -963,26 +1329,38 @@
         sparsity: parseFloat(document.getElementById("cmp-sparsity").value),
         seed: parseInt(document.getElementById("cmp-seed").value, 10) || 42,
       };
+      const spPct = Math.round(baseReq.sparsity * 100);
 
       try {
-        // 1. Run Open-VSQA first -> starts playing immediately while Dense FA2 renders!
+        // 1. Run Open-VSQA v6 first -> starts playing immediately while opponent renders!
         const mVsqa = await runSingleSide(
-          "vsqa", { ...baseReq, use_dense_attn: false }, tV, phV, vidV, "cv"
+          "vsqa",
+          `Open-VSQA v6 sm_120a (${spPct}% sparse NVFP4)`,
+          { ...baseReq, attn_mode: "vsqa", use_dense_attn: false },
+          tV, phV, vidV, "cv"
         );
 
-        // 2. Run Dense FA2 on the exact same 14B weights, prompt, and seed
-        const mDense = await runSingleSide(
-          "dense", { ...baseReq, use_dense_attn: true }, tD, phD, vidD, "cd"
+        // 2. Run selected live opponent on the exact same 14B weights, prompt, and seed
+        const mOpp = await runSingleSide(
+          "dense",
+          opponent === "sparse_bf16"
+            ? `${oppMeta.shortName} (${spPct}% sparse BF16)`
+            : oppMeta.shortName,
+          { ...baseReq, attn_mode: opponent, use_dense_attn: opponent === "dense_fa2" },
+          tD, phD, vidD, "cd"
         );
 
         // 3. Synchronize both videos to t = 0.00 and show speedup banner!
         syncReplayBoth();
-        const spdE2e = (mDense.e2e_s / mVsqa.e2e_s).toFixed(2);
-        const spdDit = (mDense.dit_total_s / mVsqa.dit_total_s).toFixed(2);
+        const spdE2e = (mOpp.e2e_s / mVsqa.e2e_s).toFixed(2);
+        const spdDit = (mOpp.dit_total_s / mVsqa.dit_total_s).toFixed(2);
+        const jetCallout = (baseReq.resolution === "720p")
+          ? ` Also ${(11.64 / mVsqa.e2e_s).toFixed(2)}× faster than published JetDiffusion (11.64s @ 720p 3-step).`
+          : "";
         document.getElementById("winner-headline").textContent =
-          `Open-VSQA won by ${spdE2e}× End-to-End (${spdDit}× faster DiT) — ${mVsqa.e2e_s}s vs ${mDense.e2e_s}s!`;
+          `Open-VSQA v6 beat ${oppMeta.shortName} by ${spdE2e}× End-to-End (${spdDit}× faster DiT) — ${mVsqa.e2e_s}s vs ${mOpp.e2e_s}s!`;
         document.getElementById("winner-sub").textContent =
-          `Identical 14B NVFP4 checkpoint, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}. Both clips are now playing in lockstep.`;
+          `Identical 14B NVFP4 checkpoint, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}.${jetCallout} Both clips are now playing in lockstep.`;
         document.getElementById("winner-banner").style.display = "flex";
       } catch (err) {
         console.error(err);

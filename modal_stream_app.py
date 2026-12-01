@@ -121,6 +121,7 @@ class JetStreamServer:
             sparsity: float = 0.90
             seed: int = 42
             use_dense_attn: bool = False
+            attn_mode: str | None = None
 
         @api.get("/", response_class=HTMLResponse)
         async def index():
@@ -146,6 +147,7 @@ class JetStreamServer:
                     sparsity=req.sparsity,
                     seed=req.seed,
                     use_dense_attn=req.use_dense_attn,
+                    attn_mode=req.attn_mode,
                 )
             # Ultra-fast in-memory H.264 fragmented MP4 encoding via ffmpeg pipe (~0.08s!)
             h, w = frames.shape[1], frames.shape[2]
