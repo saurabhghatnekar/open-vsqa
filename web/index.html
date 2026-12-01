@@ -1125,20 +1125,24 @@
       "720p_4": 10.95,
       "720p_3": 8.25,
     };
+    const MEASURED_SPARSE_BF16 = {
+      "480p_4": 8.08,
+    };
     const MEASURED_DENSE = {
       "480p_4": 11.41,
       "480p_3": 8.66,
       "720p_4": 73.40,
       "720p_3": 55.05,
     };
-    // JetDiffusion Table 8 published preview for TurboDiffusion-14B (720p 3-step matched TAEHV = 27.33s on RTX 5090)
+    // Verified 480p steady-state (RTX-PRO-6000) + JetDiffusion Table 8 published 720p 3-step ref (27.33s on RTX 5090)
     const PUBLISHED_TURBO = {
+      "480p_4": 13.75,
       "720p_3": 27.33,
     };
 
     let raceActive = false;
     let cmpUrls = { vsqa: null, dense: null };
-    let paceState = { vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
+    let paceState = { phase: "idle", vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
 
     function getPublishedRefs(res, steps) {
       const clipDur = res === "720p" ? 4.81 : 3.81;
@@ -1179,12 +1183,16 @@
       const steps = parseInt(document.getElementById("cmp-steps").value, 10);
       const key = `${res}_${steps}`;
       const { clipDur, jetS, jetSub, lwS, lwSub } = getPublishedRefs(res, steps);
+      const ph = paceState.phase || "idle";
 
-      const vsqaS = paceState.vsqaS !== null ? paceState.vsqaS : MEASURED_VSQA[key];
       const oppPreview = (opp === "dense_fa2")
         ? MEASURED_DENSE[key]
-        : (opp === "turbodiffusion" ? (PUBLISHED_TURBO[key] || null) : null);
-      const oppS = paceState.oppS !== null ? paceState.oppS : oppPreview;
+        : (opp === "sparse_bf16"
+            ? (MEASURED_SPARSE_BF16[key] || null)
+            : (PUBLISHED_TURBO[key] || null));
+
+      const vsqaS = (ph === "idle") ? MEASURED_VSQA[key] : paceState.vsqaS;
+      const oppS = (ph === "idle") ? oppPreview : paceState.oppS;
 
       const maxScale = Math.max(
         clipDur * 2.2,
@@ -1194,7 +1202,8 @@
         lwS
       ) * 1.08;
 
-      const pct = (val) => val == null ? 0 : Math.min(100, Math.max(0.8, (val / maxScale) * 100));
+      const pct = (val) => (val == null || val <= 0) ? 0 : Math.min(100, Math.max(0.8, (val / maxScale) * 100));
+      const fmtRt = (val) => (val != null && val >= 0.05) ? `${val.toFixed(2)}s · ${(clipDur / val).toFixed(2)}× RT` : "Starting...";
       const rtPct = Math.min(96, (clipDur / maxScale) * 100);
 
       document.getElementById("pace-rt-pill").textContent = `1.0× RT (${clipDur.toFixed(2)}s)`;
@@ -1204,28 +1213,46 @@
       });
 
       // Row 1: Open-VSQA v6 (Ours)
-      document.getElementById("pace-bar-vsqa").style.width = `${pct(vsqaS)}%`;
-      document.getElementById("pace-tag-vsqa").textContent = paceState.vsqaLive ? "LIVE" : "MEASURED";
-      const vsqaRt = (clipDur / vsqaS).toFixed(2);
-      document.getElementById("pace-val-vsqa").textContent = `${vsqaS.toFixed(2)}s · ${vsqaRt}× RT`;
+      if (ph === "waking") {
+        document.getElementById("pace-bar-vsqa").style.width = "0%";
+        document.getElementById("pace-tag-vsqa").textContent = "WAKING GPU";
+        document.getElementById("pace-val-vsqa").textContent = "Booting RTX-PRO-6000...";
+      } else if (vsqaS != null && vsqaS > 0) {
+        document.getElementById("pace-bar-vsqa").style.width = `${pct(vsqaS)}%`;
+        document.getElementById("pace-tag-vsqa").textContent = paceState.vsqaLive ? "LIVE" : "MEASURED";
+        document.getElementById("pace-val-vsqa").textContent = fmtRt(vsqaS);
+      } else {
+        document.getElementById("pace-bar-vsqa").style.width = "0%";
+        document.getElementById("pace-tag-vsqa").textContent = "LIVE";
+        document.getElementById("pace-val-vsqa").textContent = "Starting...";
+      }
 
       // Row 2: Selected Right-Pane Opponent
-      const oppPreTag = (opp === "turbodiffusion") ? "TABLE 8 REF" : "MEASURED";
-      document.getElementById("pace-tag-opp").textContent = paceState.oppLive ? "LIVE" : (oppS != null ? oppPreTag : "RUN RACE");
-      if (oppS != null) {
-        document.getElementById("pace-bar-opp").style.width = `${pct(oppS)}%`;
-        const oppRt = (clipDur / oppS).toFixed(2);
-        document.getElementById("pace-val-opp").textContent = `${oppS.toFixed(2)}s · ${oppRt}× RT`;
-      } else {
+      if (ph === "waking" || ph === "vsqa") {
         document.getElementById("pace-bar-opp").style.width = "0%";
-        document.getElementById("pace-val-opp").textContent = "Press Run Live Race";
+        document.getElementById("pace-tag-opp").textContent = "QUEUED";
+        document.getElementById("pace-val-opp").textContent = "Waiting for turn...";
+      } else if (ph === "prep_opp") {
+        document.getElementById("pace-bar-opp").style.width = "0%";
+        document.getElementById("pace-tag-opp").textContent = "LOADING CKPT";
+        document.getElementById("pace-val-opp").textContent = "Loading 14B weights...";
+      } else if (oppS != null && oppS > 0) {
+        const oppPreTag = (opp === "turbodiffusion" && key === "720p_3") ? "TABLE 8 REF" : "MEASURED";
+        document.getElementById("pace-tag-opp").textContent = paceState.oppLive ? "LIVE" : oppPreTag;
+        document.getElementById("pace-bar-opp").style.width = `${pct(oppS)}%`;
+        document.getElementById("pace-val-opp").textContent = fmtRt(oppS);
+      } else {
+        document.getElementById("pace-tag-opp").textContent = paceState.oppLive ? "LIVE" : "RUN RACE";
+        document.getElementById("pace-bar-opp").style.width = "0%";
+        document.getElementById("pace-val-opp").textContent = paceState.oppLive ? "Starting..." : "Press Run Live Race";
       }
 
       // Row 3: JetDiffusion (Closed Paper SOTA)
       document.getElementById("pace-jet-sub").textContent = jetSub;
       document.getElementById("pace-bar-jet").style.width = `${pct(jetS)}%`;
-      const jetSuffix = (res === "720p" && steps === 3)
-        ? ` (${(jetS / vsqaS).toFixed(2)}× slower)`
+      const refVsqa = (vsqaS != null && vsqaS >= 0.05) ? vsqaS : MEASURED_VSQA[key];
+      const jetSuffix = (res === "720p" && steps === 3 && refVsqa > 0)
+        ? ` (${(jetS / refVsqa).toFixed(2)}× slower)`
         : " (720p 3-step ref)";
       document.getElementById("pace-val-jet").textContent = `${jetS.toFixed(2)}s${jetSuffix}`;
 
@@ -1238,7 +1265,7 @@
     ["cmp-opponent", "cmp-res", "cmp-steps", "cmp-sparsity"].forEach(id => {
       document.getElementById(id).addEventListener("change", () => {
         if (!raceActive) {
-          paceState = { vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
+          paceState = { phase: "idle", vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
         }
         updateOpponentLabels();
         renderPaceBars();
@@ -1349,24 +1376,30 @@
       const opponent = document.getElementById("cmp-opponent").value;
       const oppMeta = OPPONENT_META[opponent] || OPPONENT_META.sparse_bf16;
       updateOpponentLabels();
-      paceState = { vsqaS: 0.01, vsqaLive: true, oppS: 0.0, oppLive: false };
-      renderPaceBars();
 
-      // Reset right side placeholder cleanly
+      // Reset both panes cleanly
       const tV = document.getElementById("t-vsqa");
       const tD = document.getElementById("t-dense");
       const phV = document.getElementById("ph-vsqa");
       const phD = document.getElementById("ph-dense");
       const vidV = document.getElementById("cmp-vid-vsqa");
       const vidD = document.getElementById("cmp-vid-dense");
+      vidV.style.display = "none";
+      vidD.style.display = "none";
+      phV.style.display = "block";
+      phD.style.display = "block";
+      tV.textContent = "Waking GPU...";
+      tV.className = "timer-pill";
       tD.textContent = "Queued...";
       tD.className = "timer-pill";
-      vidD.style.display = "none";
-      phD.style.display = "block";
-      phD.innerHTML = `Waiting for Open-VSQA v6 to finish first so <b>${oppMeta.shortName}</b> gets <b>100% exclusive GPU timing</b>...`;
+      phV.innerHTML = `<div class="spinner"></div><div>Waking serverless <b>1× RTX-PRO-6000 Blackwell</b> container (~28s if asleep, ~0.1s if warm) before starting the race stopwatch...</div>`;
+      phD.innerHTML = `Waiting for GPU warm-up &amp; Open-VSQA v6 to finish first so <b>${oppMeta.shortName}</b> gets <b>100% exclusive GPU timing</b>...`;
       ["cv", "cd"].forEach(p => {
         ["e2e", "dit", "vae", "rt"].forEach(k => document.getElementById(`${p}-${k}`).textContent = "—");
       });
+
+      paceState = { phase: "waking", vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
+      renderPaceBars();
 
       const baseReq = {
         prompt: document.getElementById("cmp-prompt").value.trim(),
@@ -1378,7 +1411,21 @@
       const spPct = Math.round(baseReq.sparsity * 100);
 
       try {
+        // 0. Ensure GPU container is awake BEFORE starting the live stopwatch!
+        const tWake0 = performance.now();
+        const healthResp = await fetch("/api/health");
+        if (!healthResp.ok) throw new Error("GPU container failed to wake up");
+        const health = await healthResp.json();
+        const wakeS = (performance.now() - tWake0) / 1000;
+        const wakeNote = wakeS > 2.0
+          ? `Cold start wake: ${wakeS.toFixed(1)}s (container startup ${health.startup_s}s) — excluded from race timers`
+          : `GPU already warm (${(wakeS * 1000).toFixed(0)}ms ping)`;
+        document.getElementById("gpu-badge").textContent = `${health.gpu} · ${wakeNote}`;
+
         // 1. Run Open-VSQA v6 first -> starts playing immediately while opponent renders!
+        paceState.phase = "vsqa";
+        paceState.vsqaLive = true;
+        renderPaceBars();
         const mVsqa = await runSingleSide(
           "vsqa",
           `Open-VSQA v6 sm_120a (${spPct}% sparse NVFP4)`,
@@ -1386,7 +1433,21 @@
           tV, phV, vidV, "cv"
         );
 
+        // 1.5. If racing TurboDiffusion-14B for the first time on this container, lazy-load its 26.6 GiB
+        // weights into VRAM BEFORE starting its stopwatch so disk load isn't counted as inference!
+        if (opponent === "turbodiffusion" && !health.turbo_loaded) {
+          paceState.phase = "prep_opp";
+          renderPaceBars();
+          tD.textContent = "Loading 14B...";
+          phD.innerHTML = `<div class="spinner"></div><div>One-time loading <b>TurboWan2.1-14B</b> (26.6 GiB) into VRAM before starting its inference timer...</div>`;
+          const prepResp = await fetch("/api/prepare_turbo", { method: "POST" });
+          if (!prepResp.ok) throw new Error("Failed to load TurboDiffusion-14B weights");
+        }
+
         // 2. Run selected live opponent on the exact same GPU, prompt, and seed
+        paceState.phase = "opp";
+        paceState.oppLive = true;
+        renderPaceBars();
         const oppLabel = opponent === "turbodiffusion"
           ? `TurboDiffusion-14B (Official SLA + rCM · ${spPct}% sparse)`
           : (opponent === "sparse_bf16"
@@ -1398,6 +1459,8 @@
           { ...baseReq, attn_mode: opponent, use_dense_attn: opponent === "dense_fa2" },
           tD, phD, vidD, "cd"
         );
+        paceState.phase = "done";
+        renderPaceBars();
 
         // 3. Synchronize both videos to t = 0.00 and show speedup banner!
         syncReplayBoth();

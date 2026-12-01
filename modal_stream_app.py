@@ -137,9 +137,16 @@ class JetStreamServer:
                 "status": "ready",
                 "gpu": self.gpu_name,
                 "startup_s": self.startup_s,
+                "turbo_loaded": self.turbo_engine.loaded,
                 "warmup_480p_3step_s": self.warmup_metrics.get("e2e_s"),
                 "warmup_realtime_factor": self.warmup_metrics.get("realtime_factor"),
             }
+
+        @api.post("/api/prepare_turbo")
+        def prepare_turbo():
+            with self.gpu_lock:
+                self.turbo_engine.ensure_loaded()
+            return {"status": "ready", "turbo_loaded": True}
 
         @api.post("/api/render_scene")
         def render_scene(req: RenderRequest):
