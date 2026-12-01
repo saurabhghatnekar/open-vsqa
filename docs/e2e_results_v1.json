@@ -1,0 +1,129 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "arch": "sm_120",
+  "runs": {
+    "vsqa_480p_3step": {
+      "resolution": "480p",
+      "geometry": "61x448x896",
+      "num_steps": 3,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.039,
+      "dit_total_s": 3.283,
+      "dit_per_step_s": [
+        1.093,
+        1.096,
+        1.095
+      ],
+      "taehv_s": 0.379,
+      "e2e_s": 3.701,
+      "clip_duration_s": 3.81,
+      "realtime_factor": 1.03,
+      "effective_fps": 16.48,
+      "stage_breakdown_ms": null
+    },
+    "vsqa_480p_4step": {
+      "resolution": "480p",
+      "geometry": "61x448x896",
+      "num_steps": 4,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.058,
+      "dit_total_s": 4.315,
+      "dit_per_step_s": [
+        1.091,
+        1.079,
+        1.072,
+        1.073
+      ],
+      "taehv_s": 0.37,
+      "e2e_s": 4.743,
+      "clip_duration_s": 3.81,
+      "realtime_factor": 0.8,
+      "effective_fps": 12.86,
+      "stage_breakdown_ms": null
+    },
+    "vsqa_720p_3step": {
+      "resolution": "720p",
+      "geometry": "77x768x1280",
+      "num_steps": 3,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.049,
+      "dit_total_s": 10.676,
+      "dit_per_step_s": [
+        3.596,
+        3.542,
+        3.539
+      ],
+      "taehv_s": 1.176,
+      "e2e_s": 11.901,
+      "clip_duration_s": 4.81,
+      "realtime_factor": 0.4,
+      "effective_fps": 6.47,
+      "stage_breakdown_ms": null
+    },
+    "vsqa_720p_4step": {
+      "resolution": "720p",
+      "geometry": "77x768x1280",
+      "num_steps": 4,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.052,
+      "dit_total_s": 14.203,
+      "dit_per_step_s": [
+        3.553,
+        3.544,
+        3.541,
+        3.564
+      ],
+      "taehv_s": 1.182,
+      "e2e_s": 15.437,
+      "clip_duration_s": 4.81,
+      "realtime_factor": 0.31,
+      "effective_fps": 4.99,
+      "stage_breakdown_ms": null
+    },
+    "dense_fa2_720p_4step": {
+      "resolution": "720p",
+      "geometry": "77x768x1280",
+      "num_steps": 4,
+      "sparsity": 0.0,
+      "use_dense_attn": true,
+      "text_and_kv_s": 0.039,
+      "dit_total_s": 74.455,
+      "dit_per_step_s": [
+        18.585,
+        18.624,
+        18.622,
+        18.624
+      ],
+      "taehv_s": 1.304,
+      "e2e_s": 75.798,
+      "clip_duration_s": 4.81,
+      "realtime_factor": 0.06,
+      "effective_fps": 1.02,
+      "stage_breakdown_ms": null
+    }
+  },
+  "profile_720p_3step": {
+    "sa_qkv_ms": 1056.2,
+    "sa_prep_ms": 2234.8,
+    "sa_vsqa_ms": 1509.5,
+    "sa_out_ms": 589.1,
+    "cross_attn_ms": 3009.3,
+    "ffn_ms": 2219.0
+  },
+  "quality_parity": {
+    "vsqa_4step_vs_dense_4step": {
+      "psnr_db": 28.86,
+      "cosine": 0.9941,
+      "mae": 0.0301
+    },
+    "vsqa_3step_vs_dense_4step": {
+      "psnr_db": 31.56,
+      "cosine": 0.9954,
+      "mae": 0.0209
+    }
+  }
+}

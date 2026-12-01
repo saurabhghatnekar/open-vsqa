@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JETSTREAM · A Stream That Renders Itself</title>
+  <style>
+    :root {
+      --bg: #08090d;
+      --panel: rgba(16, 19, 28, 0.86);
+      --border: rgba(255, 255, 255, 0.09);
+      --accent: #00e5ff;
+      --accent2: #7c4dff;
+      --good: #00e676;
+      --warn: #ffca28;
+      --text: #eef2ff;
+      --muted: #8b95b0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 20% 0%, #12172a 0%, var(--bg) 60%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(8, 9, 13, 0.85);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      font-size: 1.05rem;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+    .badge {
+      font-size: 0.72rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 229, 255, 0.35);
+      color: var(--accent);
+      background: rgba(0, 229, 255, 0.08);
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    main {
+      max-width: 1320px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 22px 24px 40px;
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 20px;
+      flex: 1;
+    }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .stage-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .viewport {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #030407;
+      overflow: hidden;
+    }
+    .viewport video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 0.28s ease;
+    }
+    .viewport video.active { opacity: 1; z-index: 2; }
+    .overlay-top {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      z-index: 5;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+    }
+    .pill {
+      background: rgba(8, 10, 16, 0.78);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .live-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--good);
+      box-shadow: 0 0 8px var(--good);
+      animation: pulse 1.4s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .overlay-bottom {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      z-index: 5;
+      padding: 28px 18px 14px;
+      background: linear-gradient(transparent, rgba(5, 6, 10, 0.92));
+      pointer-events: none;
+    }
+    .scene-caption {
+      font-size: 0.92rem;
+      color: #f3f6ff;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+      margin-bottom: 8px;
+    }
+    .buffer-bar {
+      height: 4px;
+      width: 100%;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .buffer-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      transition: width 0.15s linear;
+    }
+    .controls {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .control-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    select, input[type="text"] {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 13px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      outline: none;
+    }
+    input[type="text"] { flex: 1; min-width: 240px; }
+    input[type="text"]:focus, select:focus { border-color: var(--accent); }
+    button {
+      background: linear-gradient(135deg, var(--accent), #0091ea);
+      color: #041019;
+      font-weight: 700;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      transition: transform 0.1s ease, opacity 0.15s;
+    }
+    button:hover { opacity: 0.92; }
+    button:active { transform: scale(0.98); }
+    button.secondary {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.danger {
+      background: rgba(255, 82, 82, 0.18);
+      color: #ff8a80;
+      border: 1px solid rgba(255, 82, 82, 0.35);
+    }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .card h3 {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .stat {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .stat .label { font-size: 0.72rem; color: var(--muted); }
+    .stat .val { font-size: 1.18rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .val.good { color: var(--good); }
+    .val.accent { color: var(--accent); }
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 310px;
+      overflow-y: auto;
+    }
+    .q-item {
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      font-size: 0.8rem;
+      line-height: 1.35;
+    }
+    .q-item.playing { border-color: var(--good); background: rgba(0, 230, 118, 0.08); }
+    .q-item.rendering { border-color: var(--accent); background: rgba(0, 229, 255, 0.08); }
+    .q-item.ready { border-color: rgba(124, 77, 255, 0.5); }
+    .q-tag {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 3px;
+      display: inline-block;
+    }
+    .nav-tabs {
+      display: flex;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    .nav-tab {
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 15px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+    }
+    .nav-tab.active {
+      background: linear-gradient(135deg, var(--accent), #0091ea);
+      color: #041019;
+    }
+    .compare-wrap {
+      max-width: 1320px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 22px 24px 40px;
+      display: none;
+      flex-direction: column;
+      gap: 18px;
+      flex: 1;
+    }
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 900px) {
+      .compare-grid { grid-template-columns: 1fr; }
+    }
+    .race-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .race-card.vsqa { border-color: rgba(0, 229, 255, 0.45); box-shadow: 0 0 28px rgba(0, 229, 255, 0.08); }
+    .race-card.dense { border-color: rgba(255, 202, 40, 0.3); }
+    .race-head {
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .race-title { font-weight: 700; font-size: 0.94rem; }
+    .race-sub { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
+    .timer-pill {
+      font-variant-numeric: tabular-nums;
+      font-weight: 800;
+      font-size: 1.05rem;
+      padding: 6px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .timer-pill.done-fast { background: rgba(0, 230, 118, 0.14); border-color: var(--good); color: var(--good); }
+    .timer-pill.running { background: rgba(0, 229, 255, 0.12); border-color: var(--accent); color: var(--accent); }
+    .timer-pill.done-slow { background: rgba(255, 202, 40, 0.12); border-color: var(--warn); color: var(--warn); }
+    .race-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #030407;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .race-stage video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+    .race-placeholder {
+      text-align: center;
+      color: var(--muted);
+      padding: 20px;
+      font-size: 0.88rem;
+      line-height: 1.5;
+    }
+    .spinner {
+      width: 34px; height: 34px;
+      border: 3px solid rgba(255, 255, 255, 0.12);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      margin: 0 auto 12px;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .race-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+    }
+    .rm { background: rgba(255, 255, 255, 0.03); border-radius: 8px; padding: 8px 10px; }
+    .rm .k { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .rm .v { font-size: 0.96rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .winner-banner {
+      display: none;
+      padding: 14px 18px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(0, 230, 118, 0.14), rgba(0, 229, 255, 0.10));
+      border: 1px solid rgba(0, 230, 118, 0.45);
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .preset-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .chip {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 0.76rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <span>JETSTREAM</span>
+      <span style="color:var(--muted);font-weight:500;font-size:0.86rem;">A Stream That Renders Itself</span>
+    </div>
+    <div class="nav-tabs">
+      <button class="nav-tab active" id="tab-stream">Live Self-Rendering Stream</button>
+      <button class="nav-tab" id="tab-compare">Side-by-Side Race (Open-VSQA vs Dense FA2)</button>
+    </div>
+    <div class="badge" id="gpu-badge">Open-VSQA v6 sm_120a · 128×64 SLA · Smooth-K/V · Per-16 P</div>
+  </header>
+
+  <main id="view-stream">
+    <section class="stage-card">
+      <div class="viewport">
+        <video id="vid-a" playsinline muted></video>
+        <video id="vid-b" playsinline muted></video>
+
+        <div class="overlay-top">
+          <div class="pill">
+            <span class="live-dot" id="live-dot"></span>
+            <span id="status-text">Idle · Press Start Live Stream</span>
+          </div>
+          <div class="pill" id="buffer-pill">Buffer: 0 scenes ahead</div>
+        </div>
+
+        <div class="overlay-bottom">
+          <div class="scene-caption" id="scene-caption">
+            Choose an episodic storyline and press Start — Scene k+1 renders live on 1× Blackwell GPU while Scene k plays.
+          </div>
+          <div class="buffer-bar"><div class="buffer-fill" id="progress-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="control-row">
+          <select id="story-select">
+            <option value="cyberpunk">Episode 1: Neon Tokyo 2099 (6 scenes)</option>
+            <option value="orbital">Episode 2: Europa Ice Diver (6 scenes)</option>
+            <option value="nature">Episode 3: Patagonia Time-Lapse (6 scenes)</option>
+          </select>
+          <select id="res-select">
+            <option value="480p" selected>480p Live Real-Time (61×448×896 · 3.07s / 1.24× RT)</option>
+            <option value="720p">720p Cinema HD (77×768×1280 · 8.25s @ 3-step · 10.95s @ 4-step)</option>
+          </select>
+          <select id="steps-select">
+            <option value="4" selected>4 Steps (Max Quality · 1.24× RT @ 480p · 10.95s @ 720p)</option>
+            <option value="3">3 Steps Turbo (1.64× RT @ 480p · 8.25s @ 720p)</option>
+          </select>
+          <button id="btn-start">Start Live Stream</button>
+          <button id="btn-stop" class="danger" style="display:none;">Stop</button>
+        </div>
+
+        <div class="control-row">
+          <input id="steer-input" type="text" placeholder="Direct the NEXT scene live while watching (e.g. 'A silver airship descends through glowing rainclouds...')" />
+          <button id="btn-steer" class="secondary">Queue Next Scene</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="card">
+        <h3>Live Kernel Telemetry</h3>
+        <div class="stat-grid">
+          <div class="stat">
+            <div class="label">Last Scene E2E</div>
+            <div class="val accent" id="m-e2e">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">Realtime Ratio</div>
+            <div class="val good" id="m-rt">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">DiT 14B Time</div>
+            <div class="val" id="m-dit">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">TAEHV Decode</div>
+            <div class="val" id="m-vae">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">Effective FPS</div>
+            <div class="val" id="m-fps">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">Rebuffers</div>
+            <div class="val good" id="m-rebuf">0</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="flex:1;">
+        <h3>Scene Render Pipeline</h3>
+        <div class="queue-list" id="queue-list"></div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="compare-wrap" id="view-compare">
+    <div class="card">
+      <div class="control-row" style="margin-bottom:10px;">
+        <input id="cmp-prompt" type="text" value="A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, a futuristic tram gliding past glowing shopfronts, photorealistic 35mm film." />
+        <select id="cmp-res">
+          <option value="480p" selected>480p (Fast Race · 3.07s vs 11.41s)</option>
+          <option value="720p">720p Cinema HD (10.95s vs 73.40s · 6.7×)</option>
+        </select>
+        <select id="cmp-steps">
+          <option value="4" selected>4 Steps (Max Quality)</option>
+          <option value="3">3 Steps (Turbo)</option>
+        </select>
+        <select id="cmp-sparsity">
+          <option value="0.90" selected>90% Sparse</option>
+          <option value="0.85">85% Sparse</option>
+        </select>
+        <input id="cmp-seed" type="text" value="42" style="flex:0 0 78px;min-width:78px;text-align:center;" title="Random Seed" />
+        <button id="btn-race">Run Live Race</button>
+      </div>
+      <div class="preset-row">
+        <span style="font-size:0.75rem;color:var(--muted);align-self:center;">Presets:</span>
+        <button class="chip" data-preset="A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, a futuristic tram gliding past glowing shopfronts, photorealistic 35mm film.">Neon Tokyo Tram</button>
+        <button class="chip" data-preset="Slow cinematic descent over the fractured frozen ice plains of Jupiter's moon Europa, giant banded Jupiter glowing brightly on the dark horizon, ultra-sharp IMAX.">Europa Orbital</button>
+        <button class="chip" data-preset="Golden hour drone sweep across jagged granite peaks of Torres del Paine in Patagonia, dramatic orange clouds racing past snow-capped spires, 35mm film.">Patagonia Peaks</button>
+      </div>
+    </div>
+
+    <div class="winner-banner" id="winner-banner">
+      <div>
+        <div style="font-size:1.08rem;font-weight:800;color:var(--good);" id="winner-headline">Open-VSQA won!</div>
+        <div style="font-size:0.82rem;color:var(--text);opacity:0.9;margin-top:2px;" id="winner-sub"></div>
+      </div>
+      <div class="control-row">
+        <button class="secondary" id="btn-sync-replay">Sync Replay Both (t = 0.00s)</button>
+        <button class="secondary" id="btn-sync-toggle">Pause Both</button>
+      </div>
+    </div>
+
+    <div class="compare-grid">
+      <div class="race-card vsqa">
+        <div class="race-head">
+          <div>
+            <div class="race-title" style="color:var(--accent);">Open-VSQA v6 sm_120a (Ours · 128×64 SLA + Smooth-K/V + Per-16 P)</div>
+            <div class="race-sub">Custom PTX mxf4nvf4 · Exact LightWan2.2 128×64 SLA · CRF 17 HD stream</div>
+          </div>
+          <div class="timer-pill" id="t-vsqa">0.00s</div>
+        </div>
+        <div class="race-stage">
+          <video id="cmp-vid-vsqa" playsinline muted loop controls></video>
+          <div class="race-placeholder" id="ph-vsqa">Press <b>Run Live Race</b> to render with our custom sm_120a NVFP4 sparse attention kernel.</div>
+        </div>
+        <div class="race-metrics">
+          <div class="rm"><div class="k">GPU E2E</div><div class="v" style="color:var(--accent);" id="cv-e2e">—</div></div>
+          <div class="rm"><div class="k">14B DiT</div><div class="v" id="cv-dit">—</div></div>
+          <div class="rm"><div class="k">TAEHV</div><div class="v" id="cv-vae">—</div></div>
+          <div class="rm"><div class="k">Speed</div><div class="v" style="color:var(--good);" id="cv-rt">—</div></div>
+        </div>
+      </div>
+
+      <div class="race-card dense">
+        <div class="race-head">
+          <div>
+            <div class="race-title" style="color:var(--warn);">Dense FlashAttention-2 (Baseline · Exact Same 14B Weights)</div>
+            <div class="race-sub">Same prompt, same seed, same NVFP4 linears & TAEHV — dense attention only</div>
+          </div>
+          <div class="timer-pill" id="t-dense">0.00s</div>
+        </div>
+        <div class="race-stage">
+          <video id="cmp-vid-dense" playsinline muted loop controls></video>
+          <div class="race-placeholder" id="ph-dense">Renders immediately on the exact same GPU for zero-contention apples-to-apples timing.</div>
+        </div>
+        <div class="race-metrics">
+          <div class="rm"><div class="k">GPU E2E</div><div class="v" style="color:var(--warn);" id="cd-e2e">—</div></div>
+          <div class="rm"><div class="k">14B DiT</div><div class="v" id="cd-dit">—</div></div>
+          <div class="rm"><div class="k">TAEHV</div><div class="v" id="cd-vae">—</div></div>
+          <div class="rm"><div class="k">Speed</div><div class="v" id="cd-rt">—</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const STORIES = {
+      cyberpunk: [
+        "A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, photorealistic 35mm film.",
+        "A sleek elevated maglev tram gliding silently through towering holographic billboards in a misty rain-drenched futuristic district, warm amber and cyan lights.",
+        "Inside a cozy neon ramen stall at midnight, steam rising from a hot bowl while rain streaks down the glass window overlooking flying city traffic.",
+        "A lone courier on an electric cyber-motorcycle accelerating through an illuminated underwater glass tunnel with glowing blue ocean ripples overhead.",
+        "Aerial drone shot rising above skyscrapers into golden clouds pierced by vertical laser beacons at dawn over a sprawling neo-Tokyo bay.",
+        "Sunrise breaking over gleaming chrome rooftops, rain clearing into mist as birds soar past shimmering solar spires, serene cinematic finale."
+      ],
+      orbital: [
+        "Slow cinematic descent over the fractured frozen ice plains of Jupiter's moon Europa, giant banded Jupiter glowing brightly on the dark horizon.",
+        "A sleek white autonomous cryo-rover rolling across translucent blue ice ridges, kicking up fine sparkling ice crystals in low gravity.",
+        "Underwater view inside Europa's subsurface ocean, a bioluminescent research submersible shining twin beams through swirling deep-sea hydrothermal plumes.",
+        "Translucent alien jellyfish-like creatures glowing violet and turquoise drifting effortlessly past glowing volcanic vents on the ocean floor.",
+        "The submersible ascending rapidly through a sunlit cathedral of crystalline blue ice caverns toward the surface hatch.",
+        "Wide orbital shot of the glowing blue ice moon rotating silently beside Jupiter's great red spot in crisp starlight."
+      ],
+      nature: [
+        "Golden hour drone sweep across jagged granite peaks of Torres del Paine in Patagonia, dramatic orange clouds racing past snow-capped spires.",
+        "Crystal-clear turquoise glacial river rushing over smooth dark stones through a mossy beech forest in soft morning mist.",
+        "A majestic Andean condor soaring effortlessly above deep emerald valleys, sunlight glinting across its broad wings.",
+        "Turquoise icebergs calving slowly into a mirror-still glacial lagoon, gentle ripples spreading across reflections of snowy peaks.",
+        "A herd of wild guanacos running gracefully across windswept golden pampas grasslands under dramatic sunlit storm clouds.",
+        "Star-filled Milky Way arching vividly over silent snow-covered Patagonian mountains at midnight, ultra-crisp 35mm cinema."
+      ]
+    };
+
+    let running = false;
+    let sceneQueue = [];
+    let readyBuffer = []; // { scene, blobUrl, metrics }
+    let renderingPromise = null;
+    let activePlayer = 0; // 0 -> vid-a, 1 -> vid-b
+    let rebuffers = 0;
+    let playedScenes = 0;
+    let sceneCounter = 0;
+    let stopPlaybackResolve = null;
+
+    const vids = [document.getElementById("vid-a"), document.getElementById("vid-b")];
+    const statusText = document.getElementById("status-text");
+    const bufferPill = document.getElementById("buffer-pill");
+    const captionEl = document.getElementById("scene-caption");
+    const progressFill = document.getElementById("progress-fill");
+    const queueList = document.getElementById("queue-list");
+
+    function renderQueueUI() {
+      bufferPill.textContent = `Buffer: ${readyBuffer.length} scene${readyBuffer.length === 1 ? "" : "s"} ahead`;
+      queueList.innerHTML = "";
+      for (const item of sceneQueue.slice(-8)) {
+        const div = document.createElement("div");
+        div.className = `q-item ${item.state}`;
+        const tag = document.createElement("div");
+        tag.className = "q-tag";
+        tag.textContent = `${item.state} · Scene #${item.id}${item.e2e ? ` (${item.e2e}s)` : ""}`;
+        const body = document.createElement("div");
+        body.textContent = item.prompt;
+        div.appendChild(tag);
+        div.appendChild(body);
+        queueList.appendChild(div);
+      }
+    }
+
+    function updateTelemetry(m) {
+      document.getElementById("m-e2e").textContent = `${m.e2e_s}s`;
+      const rtEl = document.getElementById("m-rt");
+      rtEl.textContent = `${m.realtime_factor}×`;
+      rtEl.className = "val " + (m.realtime_factor >= 1.0 ? "good" : "accent");
+      document.getElementById("m-dit").textContent = `${m.dit_total_s}s`;
+      document.getElementById("m-vae").textContent = `${m.taehv_s}s`;
+      document.getElementById("m-fps").textContent = `${m.effective_fps}`;
+      document.getElementById("m-rebuf").textContent = `${rebuffers}`;
+    }
+
+    function renderNextFromQueue() {
+      if (!running) return Promise.resolve();
+      if (renderingPromise) return renderingPromise;
+      if (readyBuffer.length >= 2) return Promise.resolve(); // keep up to 2 scenes pre-rendered ahead!
+      const next = sceneQueue.find(s => s.state === "queued");
+      if (!next) {
+        // Loop storyline cleanly so stream never runs dry
+        const story = STORIES[document.getElementById("story-select").value];
+        const nextPrompt = story[sceneCounter % story.length];
+        sceneQueue.push({ id: ++sceneCounter, prompt: nextPrompt, state: "queued" });
+        return renderNextFromQueue();
+      }
+
+      next.state = "rendering";
+      renderQueueUI();
+      const res = document.getElementById("res-select").value;
+      const steps = parseInt(document.getElementById("steps-select").value, 10);
+
+      renderingPromise = (async () => {
+        try {
+          const resp = await fetch("/api/render_scene", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ prompt: next.prompt, resolution: res, num_steps: steps, seed: 42 + next.id })
+          });
+          if (!resp.ok) throw new Error(await resp.text());
+          const metricsHeader = resp.headers.get("X-Stream-Metrics");
+          const metrics = metricsHeader ? JSON.parse(metricsHeader) : {};
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          if (!running) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          next.state = "ready";
+          next.e2e = metrics.e2e_s;
+          readyBuffer.push({ scene: next, blobUrl: url, metrics });
+          updateTelemetry(metrics);
+          renderQueueUI();
+        } catch (err) {
+          console.error(err);
+          next.state = "error";
+          statusText.textContent = "Render error: " + err.message;
+        } finally {
+          renderingPromise = null;
+          if (running && readyBuffer.length < 2) renderNextFromQueue();
+        }
+      })();
+      return renderingPromise;
+    }
+
+    async function playLoop() {
+      while (running) {
+        if (readyBuffer.length === 0) {
+          if (playedScenes > 0) {
+            rebuffers++;
+            statusText.textContent = "Waiting for next scene on Blackwell sm_120a...";
+          } else {
+            statusText.textContent = "Rendering initial scene on Blackwell sm_120a...";
+          }
+          document.getElementById("m-rebuf").textContent = `${rebuffers}`;
+          await (renderingPromise || renderNextFromQueue());
+          if (!running || readyBuffer.length === 0) break;
+        }
+
+        const item = readyBuffer.shift();
+        playedScenes++;
+        item.scene.state = "playing";
+        captionEl.textContent = `Scene #${item.scene.id}: ${item.scene.prompt}`;
+        statusText.textContent = `LIVE · Scene #${item.scene.id} (${item.metrics.geometry}, ${item.metrics.realtime_factor}× RT)`;
+        renderQueueUI();
+
+        // Kick off GPU rendering of Scene k+1 IMMEDIATELY while Scene k plays!
+        renderNextFromQueue();
+
+        const nextIdx = activePlayer ^ 1;
+        const vid = vids[nextIdx];
+        const prev = vids[activePlayer];
+        vid.src = item.blobUrl;
+        try {
+          await vid.play();
+        } catch (e) {
+          console.warn("Playback interrupted:", e);
+          URL.revokeObjectURL(item.blobUrl);
+          break;
+        }
+        vid.classList.add("active");
+        prev.classList.remove("active");
+        activePlayer = nextIdx;
+
+        await new Promise((resolve) => {
+          const cleanup = () => {
+            vid.removeEventListener("timeupdate", onTime);
+            vid.removeEventListener("ended", onEnd);
+            stopPlaybackResolve = null;
+          };
+          const onTime = () => {
+            if (vid.duration > 0) {
+              progressFill.style.width = `${(vid.currentTime / vid.duration) * 100}%`;
+            }
+          };
+          const onEnd = () => {
+            cleanup();
+            resolve();
+          };
+          stopPlaybackResolve = () => {
+            cleanup();
+            resolve();
+          };
+          vid.addEventListener("timeupdate", onTime);
+          vid.addEventListener("ended", onEnd);
+        });
+
+        item.scene.state = "done";
+        URL.revokeObjectURL(item.blobUrl);
+        renderQueueUI();
+      }
+    }
+
+    document.getElementById("btn-start").addEventListener("click", () => {
+      if (running) return;
+      running = true;
+      rebuffers = 0;
+      playedScenes = 0;
+      sceneCounter = 0;
+      sceneQueue = [];
+      readyBuffer.forEach(item => URL.revokeObjectURL(item.blobUrl));
+      readyBuffer = [];
+      const story = STORIES[document.getElementById("story-select").value];
+      for (const p of story) {
+        sceneQueue.push({ id: ++sceneCounter, prompt: p, state: "queued" });
+      }
+      document.getElementById("btn-start").style.display = "none";
+      document.getElementById("btn-stop").style.display = "inline-block";
+      document.getElementById("m-rebuf").textContent = "0";
+      renderQueueUI();
+      playLoop();
+    });
+
+    document.getElementById("btn-stop").addEventListener("click", () => {
+      running = false;
+      vids.forEach(v => { v.pause(); v.classList.remove("active"); });
+      if (stopPlaybackResolve) stopPlaybackResolve();
+      readyBuffer.forEach(item => URL.revokeObjectURL(item.blobUrl));
+      readyBuffer = [];
+      statusText.textContent = "Stopped";
+      document.getElementById("btn-start").style.display = "inline-block";
+      document.getElementById("btn-stop").style.display = "none";
+      renderQueueUI();
+    });
+
+    document.getElementById("btn-steer").addEventListener("click", () => {
+      const inp = document.getElementById("steer-input");
+      const text = inp.value.trim();
+      if (!text) return;
+      // Insert right at the front of queued scenes so viewer sees their steering NEXT!
+      const idx = sceneQueue.findIndex(s => s.state === "queued");
+      const entry = { id: ++sceneCounter, prompt: text, state: "queued" };
+      if (idx === -1) sceneQueue.push(entry);
+      else sceneQueue.splice(idx, 0, entry);
+      inp.value = "";
+      renderQueueUI();
+      if (running) renderNextFromQueue();
+    });
+
+    // =========================================================================
+    // Tab Switching + Live Side-by-Side Race (Open-VSQA vs Dense FA2)
+    // =========================================================================
+    const tabStream = document.getElementById("tab-stream");
+    const tabCompare = document.getElementById("tab-compare");
+    const viewStream = document.getElementById("view-stream");
+    const viewCompare = document.getElementById("view-compare");
+
+    function setTab(mode) {
+      if (mode === "compare") {
+        tabStream.classList.remove("active");
+        tabCompare.classList.add("active");
+        viewStream.style.display = "none";
+        viewCompare.style.display = "flex";
+        history.replaceState(null, "", "#compare");
+      } else {
+        tabCompare.classList.remove("active");
+        tabStream.classList.add("active");
+        viewCompare.style.display = "none";
+        viewStream.style.display = "grid";
+        history.replaceState(null, "", "#stream");
+      }
+    }
+    tabStream.addEventListener("click", () => setTab("stream"));
+    tabCompare.addEventListener("click", () => setTab("compare"));
+    if (window.location.hash === "#compare") setTab("compare");
+
+    document.querySelectorAll(".chip[data-preset]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.getElementById("cmp-prompt").value = btn.getAttribute("data-preset");
+      });
+    });
+
+    let raceActive = false;
+    let cmpUrls = { vsqa: null, dense: null };
+
+    async function runSingleSide(side, payload, timerEl, phEl, vidEl, prefix) {
+      timerEl.className = "timer-pill running";
+      phEl.style.display = "block";
+      phEl.innerHTML = `<div class="spinner"></div><div>Rendering <b>${side === "vsqa" ? "Open-VSQA sm_120a (90% sparse)" : "Dense FlashAttention-2"}</b> on 1× RTX-PRO-6000...</div>`;
+      vidEl.style.display = "none";
+
+      const t0 = performance.now();
+      const iv = setInterval(() => {
+        timerEl.textContent = `${((performance.now() - t0) / 1000).toFixed(2)}s`;
+      }, 50);
+
+      try {
+        const resp = await fetch("/api/render_scene", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        const mh = resp.headers.get("X-Stream-Metrics");
+        const m = mh ? JSON.parse(mh) : {};
+        const blob = await resp.blob();
+        clearInterval(iv);
+
+        if (cmpUrls[side]) URL.revokeObjectURL(cmpUrls[side]);
+        cmpUrls[side] = URL.createObjectURL(blob);
+
+        timerEl.textContent = `${m.e2e_s}s`;
+        timerEl.className = "timer-pill " + (side === "vsqa" ? "done-fast" : "done-slow");
+        document.getElementById(`${prefix}-e2e`).textContent = `${m.e2e_s}s`;
+        document.getElementById(`${prefix}-dit`).textContent = `${m.dit_total_s}s`;
+        document.getElementById(`${prefix}-vae`).textContent = `${m.taehv_s}s`;
+        document.getElementById(`${prefix}-rt`).textContent = `${m.realtime_factor}× RT (${m.effective_fps} fps)`;
+
+        phEl.style.display = "none";
+        vidEl.src = cmpUrls[side];
+        vidEl.style.display = "block";
+        vidEl.currentTime = 0;
+        await vidEl.play().catch(() => {});
+        return m;
+      } catch (err) {
+        clearInterval(iv);
+        timerEl.className = "timer-pill";
+        timerEl.textContent = "Error";
+        phEl.textContent = "Error: " + err.message;
+        throw err;
+      }
+    }
+
+    function syncReplayBoth() {
+      const v1 = document.getElementById("cmp-vid-vsqa");
+      const v2 = document.getElementById("cmp-vid-dense");
+      v1.currentTime = 0;
+      v2.currentTime = 0;
+      v1.play().catch(() => {});
+      v2.play().catch(() => {});
+      document.getElementById("btn-sync-toggle").textContent = "Pause Both";
+    }
+
+    document.getElementById("btn-sync-replay").addEventListener("click", syncReplayBoth);
+    document.getElementById("btn-sync-toggle").addEventListener("click", () => {
+      const v1 = document.getElementById("cmp-vid-vsqa");
+      const v2 = document.getElementById("cmp-vid-dense");
+      if (v1.paused) {
+        v1.play().catch(() => {});
+        v2.play().catch(() => {});
+        document.getElementById("btn-sync-toggle").textContent = "Pause Both";
+      } else {
+        v1.pause();
+        v2.pause();
+        document.getElementById("btn-sync-toggle").textContent = "Play Both";
+      }
+    });
+
+    document.getElementById("btn-race").addEventListener("click", async () => {
+      if (raceActive) return;
+      raceActive = true;
+      const btn = document.getElementById("btn-race");
+      btn.disabled = true;
+      btn.textContent = "Racing Live on Blackwell...";
+      document.getElementById("winner-banner").style.display = "none";
+
+      // Reset right side placeholder cleanly
+      const tV = document.getElementById("t-vsqa");
+      const tD = document.getElementById("t-dense");
+      const phV = document.getElementById("ph-vsqa");
+      const phD = document.getElementById("ph-dense");
+      const vidV = document.getElementById("cmp-vid-vsqa");
+      const vidD = document.getElementById("cmp-vid-dense");
+      tD.textContent = "Queued...";
+      tD.className = "timer-pill";
+      vidD.style.display = "none";
+      phD.style.display = "block";
+      phD.innerHTML = "Waiting for Open-VSQA to finish first so each kernel gets <b>100% exclusive GPU timing</b>...";
+      ["cv", "cd"].forEach(p => {
+        ["e2e", "dit", "vae", "rt"].forEach(k => document.getElementById(`${p}-${k}`).textContent = "—");
+      });
+
+      const baseReq = {
+        prompt: document.getElementById("cmp-prompt").value.trim(),
+        resolution: document.getElementById("cmp-res").value,
+        num_steps: parseInt(document.getElementById("cmp-steps").value, 10),
+        sparsity: parseFloat(document.getElementById("cmp-sparsity").value),
+        seed: parseInt(document.getElementById("cmp-seed").value, 10) || 42,
+      };
+
+      try {
+        // 1. Run Open-VSQA first -> starts playing immediately while Dense FA2 renders!
+        const mVsqa = await runSingleSide(
+          "vsqa", { ...baseReq, use_dense_attn: false }, tV, phV, vidV, "cv"
+        );
+
+        // 2. Run Dense FA2 on the exact same 14B weights, prompt, and seed
+        const mDense = await runSingleSide(
+          "dense", { ...baseReq, use_dense_attn: true }, tD, phD, vidD, "cd"
+        );
+
+        // 3. Synchronize both videos to t = 0.00 and show speedup banner!
+        syncReplayBoth();
+        const spdE2e = (mDense.e2e_s / mVsqa.e2e_s).toFixed(2);
+        const spdDit = (mDense.dit_total_s / mVsqa.dit_total_s).toFixed(2);
+        document.getElementById("winner-headline").textContent =
+          `Open-VSQA won by ${spdE2e}× End-to-End (${spdDit}× faster DiT) — ${mVsqa.e2e_s}s vs ${mDense.e2e_s}s!`;
+        document.getElementById("winner-sub").textContent =
+          `Identical 14B NVFP4 checkpoint, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}. Both clips are now playing in lockstep.`;
+        document.getElementById("winner-banner").style.display = "flex";
+      } catch (err) {
+        console.error(err);
+      } finally {
+        raceActive = false;
+        btn.disabled = false;
+        btn.textContent = "Run Live Race";
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "arch": "sm_120",
+  "sms": 188,
+  "vram_gb": 95.0,
+  "torch": "2.15.0+cu132",
+  "cuda": "13.2",
+  "nvcc": "cuda_12.8.r12.8",
+  "triton": "3.9.0",
+  "nvfp4_ptx_compile": true,
+  "benchmarks": {
+    "wan1.3b_480p": {
+      "dense_fa2_ms": 11.824,
+      "dense_fa2_tflops": 327.1,
+      "sparse_bf16_ideal_floor_ms": 1.325,
+      "unfused_routing_ms": 0.208
+    },
+    "wan14b_720p": {
+      "dense_fa2_ms": 340.931,
+      "dense_fa2_tflops": 354.3,
+      "sparse_bf16_ideal_floor_ms": 34.436,
+      "unfused_routing_ms": 1.729
+    },
+    "dit_gemms_720p": {
+      "qkv_5120x15360": {
+        "bf16_ms": 28.865,
+        "bf16_tflops": 418.5,
+        "fp8_ms": 14.382
+      },
+      "proj_5120x5120": {
+        "bf16_ms": 9.278,
+        "bf16_tflops": 434.0,
+        "fp8_ms": 4.975
+      },
+      "ffn_up_5120x13824": {
+        "bf16_ms": 28.768,
+        "bf16_tflops": 377.9,
+        "fp8_ms": 14.654
+      },
+      "ffn_dn_13824x5120": {
+        "bf16_ms": 26.047,
+        "bf16_tflops": 417.4,
+        "fp8_ms": 13.31
+      }
+    }
+  }
+}

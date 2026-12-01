@@ -1,0 +1,61 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "arch": "sm_120",
+  "sms": 188,
+  "vram_gb": 95.0,
+  "model": "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+  "lora": "Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank64.safetensors",
+  "geometry": "77x768x1280",
+  "tokens": 76800,
+  "steps": 4,
+  "guidance_scale": 1.0,
+  "baseline_timings_s": {
+    "text_encode_s": 1.078,
+    "dit_total_s": 85.996,
+    "dit_per_step_s": 21.499,
+    "attn1_total_s": 65.108,
+    "attn1_per_call_ms": 406.93,
+    "attn2_total_s": 3.644,
+    "attn2_per_call_ms": 22.78,
+    "ffn_total_s": 8.802,
+    "ffn_per_call_ms": 55.01,
+    "other_dit_s": 8.442,
+    "wan_vae_s": 10.704,
+    "taehv_s": 0.545,
+    "e2e_wan_vae_s": 97.778,
+    "e2e_taehv_s": 87.619,
+    "extrapolated_50step_cfg_wan_vae_s": 2161.7
+  },
+  "taehv_vs_wan_vae": {
+    "psnr_db": 17.4,
+    "mae": 0.1048,
+    "cosine": 0.9639
+  },
+  "training_free_vsqa_quality_gate_on_dense_checkpoint": {
+    "sparse85_nvfp4_raw": {
+      "psnr_db": 7.17,
+      "mae": 0.3113,
+      "cosine": 0.5938,
+      "latent_cosine": 0.3285
+    },
+    "sparse85_nvfp4_ksmooth": {
+      "psnr_db": 7.53,
+      "mae": 0.2931,
+      "cosine": 0.5999,
+      "latent_cosine": 0.3649
+    },
+    "sparse90_nvfp4_ksmooth": {
+      "psnr_db": 7.58,
+      "mae": 0.2886,
+      "cosine": 0.6217,
+      "latent_cosine": 0.3759
+    },
+    "sparse90_fp4qk_fp8pv": {
+      "psnr_db": 7.87,
+      "mae": 0.2781,
+      "cosine": 0.6521,
+      "latent_cosine": 0.402
+    }
+  },
+  "key_takeaway": "Self-attention (attn1) is 75.7% of DiT latency; TAEHV is 19.6x faster than Wan VAE (0.545s vs 10.704s). Training-free 85-90% hard sparsity + NVFP4 collapses dense-trained Wan2.1-14B (PSNR ~7.5 dB), validating JetDiffusion's finding and motivating sparse/NVFP4-trained open checkpoints (LightWan2.2-A14B and TurboWan2.1-T2V-14B-720P) paired with our custom Blackwell NVFP4 sparse attention and fused DiT kernels."
+}

@@ -1,0 +1,181 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "arch": "sm_120",
+  "runs": {
+    "vsqa_480p_3step": {
+      "resolution": "480p",
+      "geometry": "61x448x896",
+      "num_steps": 3,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.029,
+      "dit_total_s": 2.181,
+      "dit_per_step_s": [
+        0.727,
+        0.727,
+        0.728
+      ],
+      "taehv_s": 0.114,
+      "e2e_s": 2.325,
+      "clip_duration_s": 3.81,
+      "realtime_factor": 1.64,
+      "effective_fps": 26.24,
+      "stage_breakdown_ms": null
+    },
+    "vsqa_480p_4step": {
+      "resolution": "480p",
+      "geometry": "61x448x896",
+      "num_steps": 4,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.037,
+      "dit_total_s": 2.915,
+      "dit_per_step_s": [
+        0.728,
+        0.728,
+        0.729,
+        0.729
+      ],
+      "taehv_s": 0.114,
+      "e2e_s": 3.065,
+      "clip_duration_s": 3.81,
+      "realtime_factor": 1.24,
+      "effective_fps": 19.9,
+      "stage_breakdown_ms": null
+    },
+    "vsqa_720p_3step": {
+      "resolution": "720p",
+      "geometry": "77x768x1280",
+      "num_steps": 3,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.033,
+      "dit_total_s": 7.859,
+      "dit_per_step_s": [
+        2.617,
+        2.617,
+        2.625
+      ],
+      "taehv_s": 0.362,
+      "e2e_s": 8.254,
+      "clip_duration_s": 4.81,
+      "realtime_factor": 0.58,
+      "effective_fps": 9.33,
+      "stage_breakdown_ms": null
+    },
+    "vsqa_720p_4step": {
+      "resolution": "720p",
+      "geometry": "77x768x1280",
+      "num_steps": 4,
+      "sparsity": 0.9,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.034,
+      "dit_total_s": 10.554,
+      "dit_per_step_s": [
+        2.631,
+        2.635,
+        2.642,
+        2.646
+      ],
+      "taehv_s": 0.361,
+      "e2e_s": 10.949,
+      "clip_duration_s": 4.81,
+      "realtime_factor": 0.44,
+      "effective_fps": 7.03,
+      "stage_breakdown_ms": null
+    },
+    "dense_fa2_720p_4step": {
+      "resolution": "720p",
+      "geometry": "77x768x1280",
+      "num_steps": 4,
+      "sparsity": 0.0,
+      "use_dense_attn": true,
+      "text_and_kv_s": 0.029,
+      "dit_total_s": 73.003,
+      "dit_per_step_s": [
+        17.798,
+        17.969,
+        18.415,
+        18.821
+      ],
+      "taehv_s": 0.367,
+      "e2e_s": 73.399,
+      "clip_duration_s": 4.81,
+      "realtime_factor": 0.07,
+      "effective_fps": 1.05,
+      "stage_breakdown_ms": null
+    },
+    "dense_fa2_480p_4step": {
+      "resolution": "480p",
+      "geometry": "61x448x896",
+      "num_steps": 4,
+      "sparsity": 0.0,
+      "use_dense_attn": true,
+      "text_and_kv_s": 0.034,
+      "dit_total_s": 11.26,
+      "dit_per_step_s": [
+        2.791,
+        2.825,
+        2.811,
+        2.833
+      ],
+      "taehv_s": 0.116,
+      "e2e_s": 11.409,
+      "clip_duration_s": 3.81,
+      "realtime_factor": 0.33,
+      "effective_fps": 5.35,
+      "stage_breakdown_ms": null
+    },
+    "vsqa_480p_4step_s85": {
+      "resolution": "480p",
+      "geometry": "61x448x896",
+      "num_steps": 4,
+      "sparsity": 0.85,
+      "use_dense_attn": false,
+      "text_and_kv_s": 0.033,
+      "dit_total_s": 3.181,
+      "dit_per_step_s": [
+        0.788,
+        0.797,
+        0.796,
+        0.8
+      ],
+      "taehv_s": 0.115,
+      "e2e_s": 3.329,
+      "clip_duration_s": 3.81,
+      "realtime_factor": 1.15,
+      "effective_fps": 18.33,
+      "stage_breakdown_ms": null
+    }
+  },
+  "profile_720p_3step": {
+    "sa_qkv_ms": 1124.5,
+    "sa_prep_ms": 475.2,
+    "sa_vsqa_ms": 1875.6,
+    "sa_out_ms": 613.8,
+    "cross_attn_ms": 1494.0,
+    "ffn_ms": 2350.2
+  },
+  "quality_parity": {
+    "vsqa_720p_4step_vs_dense_4step": {
+      "psnr_db": 10.41,
+      "cosine": 0.767,
+      "mae": 0.2351
+    },
+    "vsqa_720p_3step_vs_dense_4step": {
+      "psnr_db": 10.14,
+      "cosine": 0.754,
+      "mae": 0.2426
+    },
+    "vsqa_480p_4step_s90_vs_dense_4step": {
+      "psnr_db": 10.07,
+      "cosine": 0.7524,
+      "mae": 0.2417
+    },
+    "vsqa_480p_4step_s85_vs_dense_4step": {
+      "psnr_db": 10.18,
+      "cosine": 0.7538,
+      "mae": 0.2399
+    }
+  }
+}
