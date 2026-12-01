@@ -586,7 +586,7 @@
       <button class="nav-tab active" id="tab-stream">Live Self-Rendering Stream</button>
       <button class="nav-tab" id="tab-compare">Side-by-Side Race &amp; SOTA Benchmark</button>
     </div>
-    <div class="badge" id="gpu-badge">Open-VSQA v6 sm_120a · 128×64 SLA · Smooth-K/V · Per-16 P</div>
+    <div class="badge" id="gpu-badge">Open-VSQA v7 sm_120a · 128×64 SLA · 1-Pass Smooth-K/V · Pad-Fold CA · Per-64 P</div>
   </header>
 
   <main id="view-stream">
@@ -619,12 +619,12 @@
             <option value="nature">Episode 3: Patagonia Time-Lapse (6 scenes)</option>
           </select>
           <select id="res-select">
-            <option value="480p" selected>480p Live Real-Time (61×448×896 · 3.07s / 1.24× RT)</option>
-            <option value="720p">720p Cinema HD (77×768×1280 · 8.25s @ 3-step · 10.95s @ 4-step)</option>
+            <option value="480p" selected>480p Live Real-Time (61×448×896 · 2.73s / 1.40× RT)</option>
+            <option value="720p">720p Cinema HD (77×768×1280 · 7.31s @ 3-step · 9.63s @ 4-step)</option>
           </select>
           <select id="steps-select">
-            <option value="4" selected>4 Steps (Max Quality · 1.24× RT @ 480p · 10.95s @ 720p)</option>
-            <option value="3">3 Steps Turbo (1.64× RT @ 480p · 8.25s @ 720p)</option>
+            <option value="4" selected>4 Steps (Max Quality · 1.40× RT @ 480p · 9.63s @ 720p)</option>
+            <option value="3">3 Steps Turbo (1.83× RT @ 480p · 7.31s @ 720p)</option>
           </select>
           <button id="btn-start">Start Live Stream</button>
           <button id="btn-stop" class="danger" style="display:none;">Stop</button>
@@ -728,8 +728,8 @@
       <div class="race-card vsqa">
         <div class="race-head">
           <div>
-            <div class="race-title" style="color:var(--accent);">Open-VSQA v6 sm_120a (Ours · 128×64 SLA + Smooth-K/V + Per-16 P)</div>
-            <div class="race-sub">Custom PTX mxf4nvf4 · Exact LightWan2.2 128×64 SLA · CRF 17 HD stream</div>
+            <div class="race-title" style="color:var(--accent);">Open-VSQA v7 sm_120a (Ours · 128×64 SLA + 1-Pass Smooth-K/V + Pad-Fold CA + Per-64 P)</div>
+            <div class="race-sub">Custom PTX mxf4nvf4 (892 TFLOPS) · Fused NVFP4 epilogues · CRF 17 HD stream</div>
           </div>
           <div class="timer-pill" id="t-vsqa">0.00s</div>
         </div>
@@ -749,7 +749,7 @@
         <div class="race-head">
           <div>
             <div class="race-title" style="color:var(--warn);" id="cmp-right-title">BF16 Block-Sparse SLA (Open Sparse Baseline · No 4-bit Attention)</div>
-            <div class="race-sub" id="cmp-right-sub">Exact same 1D 128×64 centered SLA routing &amp; 14B weights — computed in BF16 FA2 instead of NVFP4</div>
+            <div class="race-sub" id="cmp-right-sub">Exact same 1D 128×64 centered SLA routing &amp; 14B NVFP4 weights — native Triton BF16 SLA kernel (zero torch.gather)</div>
           </div>
           <div class="timer-pill" id="t-dense">0.00s</div>
         </div>
@@ -770,14 +770,14 @@
       <div class="pace-header">
         <h3>Live Race vs Published SOTA Pace Reference</h3>
         <span class="pace-note" id="pace-context">
-          JetDiffusion (arXiv:2611.33268) is closed-source (no public code or weights) — published RTX 5090 latency shown as dashed reference.
+          Live runs on 1× RTX-PRO-6000 (188 SMs) vs published RTX 5090 (170 SMs, +10.6% SMs). JetDiffusion (arXiv:2611.33268) is closed-source (no code/weights) — shown as dashed reference.
         </span>
       </div>
       <div class="pace-chart" id="pace-chart">
         <div class="pace-row">
           <div class="pace-label">
-            <div class="name">Open-VSQA v6 (Ours) <span class="pace-tag live" id="pace-tag-vsqa">MEASURED</span></div>
-            <div class="sub">1× RTX-PRO-6000 · sm_120a NVFP4 128×64 SLA</div>
+            <div class="name">Open-VSQA v7 (Ours) <span class="pace-tag live" id="pace-tag-vsqa">MEASURED</span></div>
+            <div class="sub">1× RTX-PRO-6000 (188 SMs) · sm_120a NVFP4 128×64 SLA · Per-64 P</div>
           </div>
           <div class="pace-track">
             <div class="pace-rt-pill" id="pace-rt-pill">1.0× RT (3.81s)</div>
@@ -1106,27 +1106,28 @@
       },
       sparse_bf16: {
         shortName: "BF16 Block-Sparse SLA",
-        title: "BF16 Block-Sparse SLA (Open Sparse Baseline · No 4-bit Attention)",
-        sub: "Exact same 1D 128×64 centered SLA routing & 14B weights — computed in BF16 FA2 instead of NVFP4",
-        paceSub: "1× RTX-PRO-6000 · Exact same 128×64 SLA in BF16 FA2",
+        title: "BF16 Block-Sparse SLA (Fair Triton BF16 Baseline · No 4-bit Attention)",
+        sub: "Exact same 1D 128×64 centered SLA routing & 14B NVFP4 weights — native Triton BF16 SLA kernel (zero torch.gather copies)",
+        paceSub: "1× RTX-PRO-6000 (188 SMs) · Exact same 128×64 SLA via native Triton BF16",
       },
       dense_fa2: {
         shortName: "Dense FlashAttention-2",
         title: "Dense FlashAttention-2 (Full Dense Baseline · Exact Same 14B Weights)",
         sub: "Same prompt, same seed, same NVFP4 linears & TAEHV — full O(N²) dense BF16 attention",
-        paceSub: "1× RTX-PRO-6000 · Full O(N²) dense BF16 attention",
+        paceSub: "1× RTX-PRO-6000 (188 SMs) · Full O(N²) dense BF16 attention",
       }
     };
 
     // Verified RTX-PRO-6000 benchmark previews (shown before a live race, replaced by live GPU timing)
     const MEASURED_VSQA = {
-      "480p_4": 3.07,
-      "480p_3": 2.33,
-      "720p_4": 10.95,
-      "720p_3": 8.25,
+      "480p_4": 2.73,
+      "480p_3": 2.09,
+      "720p_4": 9.63,
+      "720p_3": 7.31,
     };
     const MEASURED_SPARSE_BF16 = {
-      "480p_4": 8.08,
+      "480p_4": 5.48,
+      "720p_3": 15.27,
     };
     const MEASURED_DENSE = {
       "480p_4": 11.41,
@@ -1146,24 +1147,24 @@
 
     function getPublishedRefs(res, steps) {
       const clipDur = res === "720p" ? 4.81 : 3.81;
-      const jetS = 11.64; // Published arXiv:2611.33268 (720p 3-step, RTX 5090, closed)
+      const jetS = 11.64; // Published arXiv:2611.33268 (720p 3-step, RTX 5090 170 SMs, closed)
       const jetSub = (res === "720p" && steps === 3)
-        ? "Published RTX 5090 · 720p 3-step direct match (arXiv:2611.33268 · closed)"
+        ? "Published RTX 5090 (170 SMs) · 720p 3-step direct match (arXiv:2611.33268 · closed)"
         : (res === "720p"
-            ? "Published RTX 5090 · 720p 3-step ref (arXiv:2611.33268 · closed; no 4-step reported)"
-            : "Published RTX 5090 · 720p 3-step ref only (arXiv:2611.33268 · closed; no 480p reported)");
+            ? "Published RTX 5090 (170 SMs) · 720p 3-step ref (arXiv:2611.33268 · closed; no 4-step reported)"
+            : "Published RTX 5090 (170 SMs) · 720p 3-step ref only (arXiv:2611.33268 · closed; no 480p reported)");
 
       let lwS = 9.10;
-      let lwSub = "Published RTX 5090 · 480p 4-step (LightX2V official)";
+      let lwSub = "Published RTX 5090 (170 SMs) · 480p 4-step (LightX2V README · incl. stock Wan VAE)";
       if (res === "720p" && steps === 3) {
         lwS = 12.28;
-        lwSub = "Published RTX 5090 · 720p 3-step (LightX2V official)";
+        lwSub = "Published RTX 5090 (170 SMs) · 720p 3-step TAEHV-matched (JetDiffusion Table 8)";
       } else if (res === "720p" && steps === 4) {
-        lwS = 22.50;
-        lwSub = "Published RTX 5090 · 720p 4-step (LightX2V official)";
+        lwS = 16.16;
+        lwSub = "Projected RTX 5090 · 720p 4-step TAEHV-matched (from Table 8 3.87s/step; stock-VAE README: 22.50s)";
       } else if (res === "480p" && steps === 3) {
         lwS = 9.10;
-        lwSub = "Published RTX 5090 · 480p 4-step ref (LightX2V official)";
+        lwSub = "Published RTX 5090 (170 SMs) · 480p 4-step ref (LightX2V README · incl. stock Wan VAE)";
       }
       return { clipDur, jetS, jetSub, lwS, lwSub };
     }
@@ -1393,7 +1394,7 @@
       tD.textContent = "Queued...";
       tD.className = "timer-pill";
       phV.innerHTML = `<div class="spinner"></div><div>Waking serverless <b>1× RTX-PRO-6000 Blackwell</b> container (~28s if asleep, ~0.1s if warm) before starting the race stopwatch...</div>`;
-      phD.innerHTML = `Waiting for GPU warm-up &amp; Open-VSQA v6 to finish first so <b>${oppMeta.shortName}</b> gets <b>100% exclusive GPU timing</b>...`;
+      phD.innerHTML = `Waiting for GPU warm-up &amp; Open-VSQA v7 to finish first so <b>${oppMeta.shortName}</b> gets <b>100% exclusive GPU timing</b>...`;
       ["cv", "cd"].forEach(p => {
         ["e2e", "dit", "vae", "rt"].forEach(k => document.getElementById(`${p}-${k}`).textContent = "—");
       });
@@ -1422,24 +1423,24 @@
           : `GPU already warm (${(wakeS * 1000).toFixed(0)}ms ping)`;
         document.getElementById("gpu-badge").textContent = `${health.gpu} · ${wakeNote}`;
 
-        // 1. Run Open-VSQA v6 first -> starts playing immediately while opponent renders!
+        // 1. Run Open-VSQA v7 first -> starts playing immediately while opponent renders!
         paceState.phase = "vsqa";
         paceState.vsqaLive = true;
         renderPaceBars();
         const mVsqa = await runSingleSide(
           "vsqa",
-          `Open-VSQA v6 sm_120a (${spPct}% sparse NVFP4)`,
+          `Open-VSQA v7 sm_120a (${spPct}% sparse NVFP4)`,
           { ...baseReq, attn_mode: "vsqa", use_dense_attn: false },
           tV, phV, vidV, "cv"
         );
 
         // 1.5. If racing TurboDiffusion-14B for the first time on this container, lazy-load its 26.6 GiB
-        // weights into VRAM BEFORE starting its stopwatch so disk load isn't counted as inference!
+        // weights + pre-compile Triton SLA kernels BEFORE starting its stopwatch so disk/JIT isn't timed!
         if (opponent === "turbodiffusion" && !health.turbo_loaded) {
           paceState.phase = "prep_opp";
           renderPaceBars();
           tD.textContent = "Loading 14B...";
-          phD.innerHTML = `<div class="spinner"></div><div>One-time loading <b>TurboWan2.1-14B</b> (26.6 GiB) into VRAM before starting its inference timer...</div>`;
+          phD.innerHTML = `<div class="spinner"></div><div>One-time loading <b>TurboWan2.1-14B</b> (26.6 GiB) &amp; pre-compiling Triton SLA kernels before starting its inference timer...</div>`;
           const prepResp = await fetch("/api/prepare_turbo", { method: "POST" });
           if (!prepResp.ok) throw new Error("Failed to load TurboDiffusion-14B weights");
         }
@@ -1451,7 +1452,7 @@
         const oppLabel = opponent === "turbodiffusion"
           ? `TurboDiffusion-14B (Official SLA + rCM · ${spPct}% sparse)`
           : (opponent === "sparse_bf16"
-              ? `${oppMeta.shortName} (${spPct}% sparse BF16)`
+              ? `${oppMeta.shortName} (${spPct}% sparse Triton BF16)`
               : oppMeta.shortName);
         const mOpp = await runSingleSide(
           "dense",
@@ -1466,14 +1467,15 @@
         syncReplayBoth();
         const spdE2e = (mOpp.e2e_s / mVsqa.e2e_s).toFixed(2);
         const spdDit = (mOpp.dit_total_s / mVsqa.dit_total_s).toFixed(2);
+        const smNormSpd = (11.64 / (mVsqa.e2e_s * (188 / 170))).toFixed(2);
         const jetCallout = (baseReq.resolution === "720p")
-          ? ` Also ${(11.64 / mVsqa.e2e_s).toFixed(2)}× faster than published JetDiffusion (11.64s @ 720p 3-step).`
+          ? ` Also ${(11.64 / mVsqa.e2e_s).toFixed(2)}× faster than published JetDiffusion 11.64s @ 720p 3-step (~${smNormSpd}× SM-normalized to RTX 5090).`
           : "";
         const basisText = (opponent === "turbodiffusion")
-          ? `Open-VSQA v6 (LightWan2.2-A14B NVFP4) vs Official TurboDiffusion-14B (Wan2.1-14B BF16 SLA + rCM — JetDiffusion Table 8 baseline) on the same GPU, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}, and TAEHV.`
+          ? `Open-VSQA v7 (LightWan2.2-A14B NVFP4) vs Official TurboDiffusion-14B (Wan2.1-14B BF16 SLA + rCM — JetDiffusion Table 8 baseline) on the same GPU, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}, and TAEHV.`
           : `Identical 14B NVFP4 checkpoint, prompt, ${baseReq.resolution} (${mVsqa.geometry}), ${baseReq.num_steps} steps, seed ${baseReq.seed}.`;
         document.getElementById("winner-headline").textContent =
-          `Open-VSQA v6 beat ${oppMeta.shortName} by ${spdE2e}× End-to-End (${spdDit}× faster DiT) — ${mVsqa.e2e_s}s vs ${mOpp.e2e_s}s!`;
+          `Open-VSQA v7 beat ${oppMeta.shortName} by ${spdE2e}× End-to-End (${spdDit}× faster DiT) — ${mVsqa.e2e_s}s vs ${mOpp.e2e_s}s!`;
         document.getElementById("winner-sub").textContent =
           `${basisText}${jetCallout} Both clips are now playing in lockstep.`;
         document.getElementById("winner-banner").style.display = "flex";

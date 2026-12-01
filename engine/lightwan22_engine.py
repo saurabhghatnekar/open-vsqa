@@ -254,8 +254,10 @@ class LightWan22Block:
             _acc("sa_vsqa_ms", t0)
             t0 = _rec()
         elif attn_mode == "sparse_bf16":
-            # Open-source BF16 Block-Sparse baseline: EXACT same 1D (128x64) centered SLA routing,
-            # computed in exact BF16 via FlashAttention-2 on gathered KV blocks (no NVFP4 attention)!
+            # Fair Open-Source BF16 Block-Sparse baseline: EXACT same 1D (128x64) centered SLA routing,
+            # computed in exact BF16 via native Triton `_sla_attn_fwd` (ZERO torch.gather copies!)
+            from engine.turbodiffusion_engine import triton_block_sparse_bf16_attn
+
             q_raw = qkv_raw[:, :5120].contiguous()
             k_raw = qkv_raw[:, 5120:10240].contiguous()
             v_raw = qkv_raw[:, 10240:].contiguous()
@@ -268,33 +270,12 @@ class LightWan22Block:
 
             num_q128 = N // 128
             num_k64 = N // 64
-            q_blk = q_rot.view(40, num_q128, 128, 128)
-            k_blk = k_rot.view(40, num_k64, 64, 128)
-            v_blk = v_h.view(40, num_k64, 64, 128)
-            q_pool = q_blk.mean(dim=2)
-            k_pool = k_blk.mean(dim=2)
+            q_pool = q_rot.view(40, num_q128, 128, 128).mean(dim=2)
+            k_pool = k_rot.view(40, num_k64, 64, 128).mean(dim=2)
             k_pool_c = k_pool - k_pool.mean(dim=1, keepdim=True)
-            _, topk_idx = torch.topk(torch.bmm(q_pool, k_pool_c.transpose(-2, -1)) * sm_scale, k=topk_k64, dim=-1, sorted=False)
+            _, topk_idx = torch.topk(torch.bmm(q_pool, k_pool_c.transpose(-2, -1)), k=topk_k64, dim=-1, sorted=False)
 
-            o_heads = torch.empty_like(q_blk)
-            h_chunk = 4 if N > 40000 else 8
-            q_chunk = 50 if N > 40000 else 98
-            with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.FLASH_ATTENTION):
-                for h0 in range(0, 40, h_chunk):
-                    h1 = min(40, h0 + h_chunk)
-                    hc = h1 - h0
-                    kh = k_blk[h0:h1]
-                    vh = v_blk[h0:h1]
-                    for q0 in range(0, num_q128, q_chunk):
-                        q1 = min(num_q128, q0 + q_chunk)
-                        qc = q1 - q0
-                        sel = topk_idx[h0:h1, q0:q1].reshape(hc, qc * topk_k64)
-                        gidx = sel.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, 64, 128)
-                        k_sel = torch.gather(kh, 1, gidx).view(hc * qc, 1, topk_k64 * 64, 128)
-                        v_sel = torch.gather(vh, 1, gidx).view(hc * qc, 1, topk_k64 * 64, 128)
-                        q_sub = q_blk[h0:h1, q0:q1].reshape(hc * qc, 1, 128, 128)
-                        o_sub = F.scaled_dot_product_attention(q_sub, k_sel, v_sel)
-                        o_heads[h0:h1, q0:q1] = o_sub.view(hc, qc, 128, 128)
+            o_heads = triton_block_sparse_bf16_attn(q_rot, k_rot, v_h, topk_idx, sm_scale, blk_q=128, blk_k=64)
             _acc("sa_vsqa_ms", t0)
             t0 = _rec()
             # fused_head_transpose_quant_nvfp4 expects 4D [40, num_q128, 128, 128] (computes N = size(1) * size(2))
@@ -634,7 +615,6 @@ class OpenVSQAVideoEngine:
         self.device = device
         self.vsqa_mod = vsqa_mod
         self.dit_ops_mod = dit_ops_mod
-        torch.backends.cudnn.benchmark = True
 
         print("Loading UMT5-XXL tokenizer & text encoder...")
         self.tokenizer = AutoTokenizer.from_pretrained(wan_base_dir, subfolder="tokenizer")
@@ -746,6 +726,11 @@ class OpenVSQAVideoEngine:
         timesteps = [float(shifted_ts[idx].item()) for idx in step_indices]
 
         stage_timers = {} if profile_stages else None
+
+        # Ensure Triton BF16 sparse kernels are pre-compiled BEFORE starting the inference timer!
+        if attn_mode == "sparse_bf16":
+            from engine.turbodiffusion_engine import warmup_sla_triton_kernels
+            warmup_sla_triton_kernels(self.device)
 
         torch.cuda.synchronize()
         t_all_0 = time.perf_counter()

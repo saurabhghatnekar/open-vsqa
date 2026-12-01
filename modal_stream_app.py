@@ -70,7 +70,7 @@ class JetStreamServer:
         from torch.utils.cpp_extension import load
 
         sys.path.insert(0, "/app")
-        build_root = "/cache/compiled_sm120_v5"
+        build_root = "/cache/compiled_sm120_exp720"
         os.makedirs(build_root, exist_ok=True)
 
         def load_ext(name: str, src_path: str):
@@ -90,20 +90,22 @@ class JetStreamServer:
             )
 
         t0 = time.perf_counter()
-        vsqa_mod = load_ext("open_vsqa_v6", "/app/kernels/vsqa_sm120.cu")
-        dit_ops_mod = load_ext("dit_ops_sm120_v3", "/app/kernels/dit_ops_sm120.cu")
+        vsqa_mod = load_ext("open_vsqa_exp720", "/app/kernels/vsqa_sm120.cu")
+        dit_ops_mod = load_ext("dit_ops_exp720", "/app/kernels/dit_ops_sm120.cu")
 
         import threading
         import torch
         from engine.lightwan22_engine import OpenVSQAVideoEngine
-        from engine.turbodiffusion_engine import TurboDiffusion14BEngine
+        from engine.turbodiffusion_engine import TurboDiffusion14BEngine, warmup_sla_triton_kernels
 
         self.gpu_lock = threading.Lock()
         self.gpu_name = torch.cuda.get_device_name(0)
         self.engine = OpenVSQAVideoEngine(vsqa_mod, dit_ops_mod)
         # Lazy-loaded on first TurboDiffusion-14B live race (0s added to normal cold start!)
         self.turbo_engine = TurboDiffusion14BEngine(self.engine)
-        # Warmup once (3 steps) so first viewer scene is instant
+        # Pre-warm Triton SLA kernels (~1.5s, 20MB temp VRAM) so neither sparse_bf16 nor TurboDiffusion pays JIT in timed races
+        warmup_sla_triton_kernels("cuda")
+        # Warmup Open-VSQA v7 once (3 steps) so first viewer scene is instant
         _, self.warmup_metrics = self.engine.generate("warmup scene", resolution="480p", num_steps=3, seed=1)
         self.startup_s = round(time.perf_counter() - t0, 2)
         print(f"JetStreamServer ready in {self.startup_s}s! Warmup: {self.warmup_metrics}")

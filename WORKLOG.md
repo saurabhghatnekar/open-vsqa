@@ -143,6 +143,16 @@ Our v1 stage profiler (`profile_720p_3step` across 120 layers) immediately expos
 - **720p 3-Step 120-Layer Stage Breakdown (`main` v6 → `exp` v7):** `sa_qkv: 1,117.8 → 1,030.6 ms` (`-87.2 ms`), `sa_prep: 474.2 → 304.7 ms` (`-169.5 ms`, `-35.7%`), `sa_vsqa: 1,863.8 → 1,651.3 ms` (`-212.5 ms`), `sa_out: 611.8 → 550.8 ms` (`-61.0 ms`), `cross_attn: 1,489.8 → 1,088.0 ms` (`-401.8 ms`, `-27.0%`), `ffn: 2,339.4 → 2,258.6 ms` (`-80.8 ms`). Total DiT: **`7,896.8 → 6,884.0 ms` (`-1,012.8 ms` saved!)**.
 - **Roofline Verification:** Dense NVFP4 GEMMs (`3.93 s`, 57% of DiT @ `~1,405 TFLOPS`), NVFP4 Sparse Attention (`1.62 s`, 24% of DiT @ `892 TFLOPS`), and all fused epilogues + cross-attn (`1.31 s`, 19% of DiT @ `~1.45 TB/s` HBM) are now within ~5–10% of physical `RTX-PRO-6000` silicon limits. Visual side-by-side contact sheet (`docs/exp_720p_v6_vs_v7.png`) confirms razor-sharp 35mm cinema parity (`ref_mean_std=[97.2, 59.4]` vs `cur_mean_std=[97.4, 59.1]` @ 3-step; `[98.6, 55.8]` vs `[98.4, 55.8]` @ 4-step).
 
+### Iteration 11 (`exp/fairness-fixes-v7`) — Forensic Audit Fairness Fixes & Study Guide
+- **Branch:** `exp/fairness-fixes-v7` (branched cleanly off `exp/720p-cross-attn-speedup`; `main` and live `stream-renders-itself-live` remain 100% untouched).
+- **4 Audit Fixes Applied & Live-Verified on `RTX-PRO-6000` (`modal_bench_720p_exp.py --test-fairness`):**
+  1. **Fair Native Triton `sparse_bf16` (`triton_block_sparse_bf16_attn`):** Replaced the naive nested `torch.gather` loop with direct Triton `_sla_attn_fwd` (`0` gather copies). Latency dropped from `8.08 s` → **`5.481 s`** (`480p 4-step`, Run 1 `5.481 s` == Run 2 `5.481 s`) and **`15.272 s`** (`720p 3-step`). Against fair Triton BF16 SLA on identical weights & routing, `Open-VSQA v7` wins by **`2.03×` @ 480p 4-step (`2.697 s` vs `5.481 s`)** and **`2.09×` @ 720p 3-step (`7.31 s` vs `15.27 s`)** with visually verified parity (`docs/fair_v7_vs_triton_sparse_bf16_720p.png`).
+  2. **Zero First-Run Triton JIT Penalty (`warmup_sla_triton_kernels`):** Pre-warms all 5 `(L, topk)` Triton constexpr kernels (`480p` + `720p`, `90%` + `85%`) using 1-head dummy tensors (`~3.2 s`, `~20 MB` temp VRAM) at boot / `/api/prepare_turbo`. Verified `TurboDiffusion-14B` 480p 4-step Run 1 **`13.775 s`** vs Run 2 **`13.790 s`** (`0.00 s` JIT overhead, down from `+1.38 s`).
+  3. **Honest Compare UI & Hardware Disclosures (`web/index.html`):** Updated badges to `Open-VSQA v7` (`Per-64 P`), added explicit `RTX-PRO-6000 (188 SMs)` vs `RTX 5090 (170 SMs, +10.6% SMs)` + SM-normalized JetDiffusion speedup readout, and replaced LightWan2.2's stock-VAE `22.50 s` bar with the fair TAEHV-matched 4-step projection (`16.16 s`, noting `22.50 s` stock-VAE in subtitle) plus `incl. stock Wan VAE` disclosure on `9.10 s`.
+  4. **Bonus Regression Caught & Removed:** Removed `torch.backends.cudnn.benchmark = True` after `--test-fairness` caught it causing a `+3.57 s` first-720p `TAEHV` autotune stall (`3.92 s` vs `0.35 s`) with zero steady-state speedup.
+- **First-Principles Study Guide:** Added [docs/STUDY_GUIDE.md](docs/STUDY_GUIDE.md).
+
+
 
 
 

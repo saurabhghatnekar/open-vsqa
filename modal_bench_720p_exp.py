@@ -42,6 +42,7 @@ image = (
     .add_local_file(ROOT / "kernels" / "vsqa_sm120.cu", "/app/kernels/vsqa_sm120.cu")
     .add_local_file(ROOT / "kernels" / "dit_ops_sm120.cu", "/app/kernels/dit_ops_sm120.cu")
     .add_local_file(ROOT / "engine" / "lightwan22_engine.py", "/app/engine/lightwan22_engine.py")
+    .add_local_file(ROOT / "engine" / "turbodiffusion_engine.py", "/app/engine/turbodiffusion_engine.py")
 )
 
 
@@ -418,8 +419,117 @@ def run_unit_tests():
         )
 
 
+@app.function(
+    image=image,
+    gpu="RTX-PRO-6000",
+    timeout=900,
+    volumes={"/cache": vol},
+)
+def run_fairness_verify():
+    import json
+    import os
+    import sys
+    import time
+    import numpy as np
+    import torch
+    from torch.utils.cpp_extension import load
+
+    sys.path.insert(0, "/app")
+    build_root = "/cache/compiled_sm120_exp720"
+    os.makedirs(build_root, exist_ok=True)
+
+    def load_ext(name: str, src_path: str):
+        bdir = os.path.join(build_root, name)
+        os.makedirs(bdir, exist_ok=True)
+        cu_dst = os.path.join(bdir, f"{name}.cu")
+        src = open(src_path).read()
+        if not os.path.exists(cu_dst) or open(cu_dst).read() != src:
+            with open(cu_dst, "w") as f:
+                f.write(src)
+        return load(
+            name=name,
+            sources=[cu_dst],
+            extra_cuda_cflags=["-O3", "-arch=sm_120a", "--use_fast_math"],
+            build_directory=bdir,
+            verbose=False,
+        )
+
+    t0 = time.perf_counter()
+    vsqa_mod = load_ext("open_vsqa_exp720", "/app/kernels/vsqa_sm120.cu")
+    dit_ops_mod = load_ext("dit_ops_exp720", "/app/kernels/dit_ops_sm120.cu")
+    print(f"Loaded/compiled extensions in {time.perf_counter() - t0:.2f}s")
+    vol.commit()
+
+    from engine.lightwan22_engine import OpenVSQAVideoEngine
+    from engine.turbodiffusion_engine import TurboDiffusion14BEngine, warmup_sla_triton_kernels
+
+    engine = OpenVSQAVideoEngine(vsqa_mod, dit_ops_mod)
+    turbo = TurboDiffusion14BEngine(engine)
+
+    prompt = (
+        "A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, "
+        "reflections shimmering on wet asphalt, a futuristic tram gliding past glowing shopfronts, "
+        "photorealistic 35mm film."
+    )
+
+    # 1. Pre-warm Triton SLA kernels ONCE (as in startup / prepare_turbo)
+    t_jit = warmup_sla_triton_kernels("cuda")
+    print(f"Pre-warmed all Triton SLA (480p+720p, 90%+85%) in {t_jit:.2f}s")
+
+    # Warmup Open-VSQA v7 at 480p
+    engine.generate("warmup", resolution="480p", num_steps=3, seed=1)
+
+    # 2. Fair BF16 Block-Sparse SLA (native Triton _sla_attn_fwd, ZERO torch.gather!): Run 1 vs Run 2
+    f_v7_480, m_v7_480 = engine.generate(prompt, resolution="480p", num_steps=4, sparsity=0.90, seed=42, attn_mode="vsqa")
+    f_sp_480_1, m_sp_480_1 = engine.generate(prompt, resolution="480p", num_steps=4, sparsity=0.90, seed=42, attn_mode="sparse_bf16")
+    f_sp_480_2, m_sp_480_2 = engine.generate(prompt, resolution="480p", num_steps=4, sparsity=0.90, seed=42, attn_mode="sparse_bf16")
+
+    # 720p 3-step comparison: Open-VSQA v7 vs Fair Triton BF16 Block-Sparse SLA
+    f_v7_720, m_v7_720 = engine.generate(prompt, resolution="720p", num_steps=3, sparsity=0.90, seed=42, attn_mode="vsqa")
+    f_sp_720, m_sp_720 = engine.generate(prompt, resolution="720p", num_steps=3, sparsity=0.90, seed=42, attn_mode="sparse_bf16")
+
+    # 3. TurboDiffusion-14B: load weights + pre-warmed Triton, verify Run 1 == Run 2 (ZERO JIT penalty!)
+    turbo.ensure_loaded()
+    f_tb_480_1, m_tb_480_1 = turbo.generate(prompt, resolution="480p", num_steps=4, sparsity=0.90, seed=42)
+    f_tb_480_2, m_tb_480_2 = turbo.generate(prompt, resolution="480p", num_steps=4, sparsity=0.90, seed=42)
+    _, m_tb_720_3 = turbo.generate(prompt, resolution="720p", num_steps=3, sparsity=0.90, seed=42)
+
+    # Save visual check (v7 vs Triton sparse_bf16 at 480p & 720p)
+    from PIL import Image
+    ref_dir = "/cache/exp720_ref"
+    os.makedirs(ref_dir, exist_ok=True)
+    sheet_480 = np.concatenate([f_v7_480[30], f_sp_480_2[30]], axis=1)
+    Image.fromarray(sheet_480).save(os.path.join(ref_dir, "fair_v7_vs_triton_sparse_bf16_480p.png"))
+    sheet_720 = np.concatenate([f_v7_720[38], f_sp_720[38]], axis=1)
+    Image.fromarray(sheet_720).resize((1280, 384)).save(os.path.join(ref_dir, "fair_v7_vs_triton_sparse_bf16_720p.png"))
+    vol.commit()
+
+    out = {
+        "gpu": torch.cuda.get_device_name(0),
+        "triton_prewarm_s": round(t_jit, 2),
+        "480p_4step_vsqa_v7": m_v7_480,
+        "480p_4step_sparse_bf16_triton_run1": m_sp_480_1,
+        "480p_4step_sparse_bf16_triton_run2": m_sp_480_2,
+        "720p_3step_vsqa_v7": m_v7_720,
+        "720p_3step_sparse_bf16_triton": m_sp_720,
+        "480p_4step_turbo_run1": m_tb_480_1,
+        "480p_4step_turbo_run2": m_tb_480_2,
+        "720p_3step_turbo": m_tb_720_3,
+        "sparse_bf16_480p_mean_std": [round(float(f_sp_480_2.mean()), 1), round(float(f_sp_480_2.std()), 1)],
+        "v7_480p_mean_std": [round(float(f_v7_480.mean()), 1), round(float(f_v7_480.std()), 1)],
+        "sparse_bf16_720p_mean_std": [round(float(f_sp_720.mean()), 1), round(float(f_sp_720.std()), 1)],
+        "v7_720p_mean_std": [round(float(f_v7_720.mean()), 1), round(float(f_v7_720.std()), 1)],
+    }
+    print("\n=== FAIRNESS VERIFICATION SUMMARY ===")
+    print(json.dumps(out, indent=2))
+    return out
+
+
 @app.local_entrypoint()
-def main(save_ref: bool = False, check_ref: bool = False, run_480p: bool = False, use_v5_cache: bool = False, unit_test: bool = False):
+def main(save_ref: bool = False, check_ref: bool = False, run_480p: bool = False, use_v5_cache: bool = False, unit_test: bool = False, test_fairness: bool = False):
+    if test_fairness:
+        run_fairness_verify.remote()
+        return
     if unit_test:
         run_unit_tests.remote()
         return

@@ -119,6 +119,88 @@ def _sla_mean_pool(x: torch.Tensor, blk: int) -> torch.Tensor:
     return xm
 
 
+def triton_block_sparse_bf16_attn(
+    q: torch.Tensor,         # [40, N, 128] or [1, 40, N, 128] contiguous bf16
+    k: torch.Tensor,         # [40, N, 128] or [1, 40, N, 128] contiguous bf16
+    v: torch.Tensor,         # [40, N, 128] or [1, 40, N, 128] contiguous bf16
+    topk_idx: torch.Tensor,  # [40, num_q128, topk_k64] int64 contiguous
+    sm_scale: float,
+    blk_q: int = 128,
+    blk_k: int = 64,
+) -> torch.Tensor:
+    """
+    Fair BF16 block-sparse SLA kernel using Triton `_sla_attn_fwd` directly (ZERO torch.gather HBM copies!).
+    Returns `[bh, num_q128, blk_q, 128]` contiguous bf16 ready for `fused_head_transpose_quant_nvfp4`.
+    """
+    if q.dim() == 4:
+        b, h, l, d = q.shape
+        bh = b * h
+    else:
+        bh, l, d = q.shape
+    num_q128 = topk_idx.shape[1]
+    topk = topk_idx.shape[2]
+    lut = topk_idx.contiguous()
+    o_s = torch.empty((bh, l, d), device=q.device, dtype=q.dtype)
+    _sla_attn_fwd[(num_q128, bh)](
+        q, k, v,
+        sm_scale, topk,
+        lut, o_s,
+        l, num_q128, d,
+        blk_q, blk_k,
+        num_warps=8,
+        num_stages=3,
+    )
+    return o_s.view(bh, num_q128, blk_q, d)
+
+
+_TRITON_WARMED_KEYS = set()
+
+
+@torch.no_grad()
+def warmup_sla_triton_kernels(device: str = "cuda") -> float:
+    """
+    Pre-compiles Triton `_sla_compress_kernel` and `_sla_attn_fwd` PTX for all supported
+    (resolution, sparsity) constexpr pairs using a tiny 1-head dummy tensor (~20 MB VRAM, ~1.5s total)
+    so neither TurboDiffusion-14B nor BF16 Block-Sparse SLA ever pays Triton JIT inside timed inference!
+    """
+    t0 = time.perf_counter()
+    # Exact (L, topk_list) pairs covering 480p (L=25088) & 720p (L=76800) at 90% & 85% sparsity
+    configs = [
+        (25088, (39, 58, 59)),
+        (76800, (120, 180)),
+    ]
+    d = 128
+    sm_scale = d ** -0.5
+    for L, topks in configs:
+        need_any = any((L, tk) not in _TRITON_WARMED_KEYS for tk in topks)
+        if not need_any:
+            continue
+        q = torch.zeros((1, 1, L, d), device=device, dtype=torch.bfloat16)
+        k = torch.zeros((1, 1, L, d), device=device, dtype=torch.bfloat16)
+        v = torch.zeros((1, 1, L, d), device=device, dtype=torch.bfloat16)
+        o = torch.empty_like(v)
+        _ = _sla_mean_pool(q, 128)
+        _ = _sla_mean_pool(k, 64)
+        m_blocks = L // 128
+        for tk in topks:
+            if (L, tk) in _TRITON_WARMED_KEYS:
+                continue
+            lut = torch.zeros((1, 1, m_blocks, tk), device=device, dtype=torch.int64)
+            _sla_attn_fwd[(m_blocks, 1)](
+                q, k, v,
+                sm_scale, tk,
+                lut, o,
+                L, m_blocks, d,
+                128, 64,
+                num_warps=8,
+                num_stages=3,
+            )
+            _TRITON_WARMED_KEYS.add((L, tk))
+        del q, k, v, o
+    torch.cuda.synchronize()
+    return time.perf_counter() - t0
+
+
 def turbo_sla_forward(
     q: torch.Tensor,       # [1, 40, N, 128] contiguous bf16
     k: torch.Tensor,       # [1, 40, N, 128] contiguous bf16
@@ -328,8 +410,12 @@ class TurboDiffusion14BEngine:
         ]
         del sd
         torch.cuda.synchronize()
+        t_jit = warmup_sla_triton_kernels(self.device)
         self.loaded = True
-        print(f"Loaded TurboWan2.1-T2V-14B-720P (40 BF16 SLA blocks) in {time.perf_counter() - t0:.2f}s")
+        print(
+            f"Loaded TurboWan2.1-T2V-14B-720P (40 BF16 SLA blocks) + pre-warmed Triton SLA "
+            f"(JIT {t_jit:.2f}s) in {time.perf_counter() - t0:.2f}s"
+        )
 
     @torch.no_grad()
     def _precompute_prompt(self, text_emb_512: torch.Tensor) -> List[Tuple[torch.Tensor, torch.Tensor]]:
