@@ -478,6 +478,7 @@ class LightWan22Expert:
         attn_mode: str = "vsqa",
         stage_timers: Optional[Dict[str, float]] = None,
         vsqa_variant: int = 5,
+        layer_bf16_start: Optional[int] = None,
     ) -> torch.Tensor:
         x5 = F.conv3d(latents_bf16, self.patch_w, self.patch_b, stride=(1, 2, 2))
         _, C, T, Hp, Wp = x5.shape
@@ -500,6 +501,7 @@ class LightWan22Expert:
                 (e_blks[i + 1][0], e_blks[i + 1][1], self.blocks[i + 1].sa_igs_common)
                 if i < 39 else None
             )
+            blk_mode = "sparse_bf16" if (layer_bf16_start is not None and i >= layer_bf16_start) else attn_mode
             x, x_fp4, x_sf = blk.forward(
                 x, x_fp4, x_sf,
                 gate_msa, shift_mlp, scale_mlp, gate_mlp,
@@ -507,7 +509,7 @@ class LightWan22Expert:
                 rope_cos, rope_sin,
                 k_pads[i], v_t_pads[i], pad_meta_i32, pad_log_f32,
                 topk_k64, vsqa_mod, dit_ops_mod,
-                attn_mode=attn_mode,
+                attn_mode=blk_mode,
                 stage_timers=stage_timers,
                 vsqa_variant=vsqa_variant,
             )
@@ -541,14 +543,16 @@ class LightWan22Expert:
         stage_timers: Optional[Dict[str, float]] = None,
         use_cuda_graph: bool = False,
         vsqa_variant: int = 5,
+        layer_bf16_start: Optional[int] = None,
     ) -> torch.Tensor:
-        if not (use_cuda_graph and attn_mode == "vsqa" and stage_timers is None):
+        if not (use_cuda_graph and attn_mode == "vsqa" and stage_timers is None and layer_bf16_start is None):
             t_tensor = torch.tensor([timestep], device=self.device, dtype=torch.float32)
             return self._forward_eager(
                 latents.to(torch.bfloat16), t_tensor,
                 kv_cache.k_pads, kv_cache.v_t_pads, kv_cache.pad_meta_i32, kv_cache.pad_log_f32,
                 rope_cos, rope_sin, topk_k64, vsqa_mod, dit_ops_mod,
                 attn_mode=attn_mode, stage_timers=stage_timers, vsqa_variant=vsqa_variant,
+                layer_bf16_start=layer_bf16_start,
             )
 
         _, _, T, H_l, W_l = latents.shape
@@ -832,6 +836,7 @@ class OpenVSQAVideoEngine:
         profile_stages: bool = False,
         use_cuda_graph: bool = False,
         vsqa_variant: int = 5,
+        step_attn_overrides: Optional[Dict[int, Tuple[str, Optional[int]]]] = None,
     ) -> Tuple[np.ndarray, dict]:
         if attn_mode is None:
             attn_mode = "dense_fa2" if use_dense_attn else "vsqa"
@@ -868,7 +873,10 @@ class OpenVSQAVideoEngine:
         stage_timers = {} if profile_stages else None
 
         # Ensure Triton BF16 sparse kernels are pre-compiled BEFORE starting the inference timer!
-        if attn_mode == "sparse_bf16":
+        need_triton = (attn_mode == "sparse_bf16") or (
+            step_attn_overrides is not None and any(m == "sparse_bf16" or l0 is not None for m, l0 in step_attn_overrides.values())
+        )
+        if need_triton:
             from engine.turbodiffusion_engine import warmup_sla_triton_kernels
             warmup_sla_triton_kernels(self.device)
 
@@ -892,11 +900,16 @@ class OpenVSQAVideoEngine:
             ev0.record()
             expert = experts[s_idx]
             kv = kv_high if expert is self.expert_high else kv_low
+            step_mode, step_bf16_start = (
+                step_attn_overrides[s_idx] if (step_attn_overrides is not None and s_idx in step_attn_overrides)
+                else (attn_mode, None)
+            )
             flow_pred = expert.forward(
                 latents, timesteps[s_idx], kv, rope_cos, rope_sin,
                 topk_k64, self.vsqa_mod, self.dit_ops_mod,
-                attn_mode=attn_mode, stage_timers=stage_timers,
+                attn_mode=step_mode, stage_timers=stage_timers,
                 use_cuda_graph=use_cuda_graph, vsqa_variant=vsqa_variant,
+                layer_bf16_start=step_bf16_start,
             ).float()
 
             sigma = sigmas[s_idx]

@@ -1,0 +1,1376 @@
+{
+  "hardware": {
+    "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "sm_count": 188,
+    "torch": "2.11.0+cu128"
+  },
+  "sage3_d64_supported": true,
+  "cogvideox_2b_d64": {
+    "per_prompt": [
+      {
+        "id": "cog_tokyo_rain",
+        "prompt": "A cinematic tracking shot of a neon-lit street in Tokyo during gentle rain, reflections shimmering on wet asphalt, photorealistic.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 23.39,
+            "calls": 0,
+            "tenengrad": 3414.95,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 31.039,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 92.22,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 22.257,
+            "calls": 750,
+            "tenengrad": 2767.46,
+            "psnr_vs_fa2": 22.344,
+            "clip_t2i": 29.851,
+            "ten_ratio_vs_fa2": 0.8104,
+            "dino_subj": 91.496,
+            "clip_i2i_vs_fa2": 96.482
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 21.807,
+            "calls": 750,
+            "tenengrad": 1602.35,
+            "psnr_vs_fa2": 19.146,
+            "clip_t2i": 29.297,
+            "ten_ratio_vs_fa2": 0.4692,
+            "dino_subj": 89.524,
+            "clip_i2i_vs_fa2": 93.233
+          },
+          "sage2": {
+            "e2e_s": 19.891,
+            "calls": 750,
+            "tenengrad": 3703.79,
+            "psnr_vs_fa2": 24.806,
+            "clip_t2i": 31.288,
+            "ten_ratio_vs_fa2": 1.0846,
+            "dino_subj": 93.779,
+            "clip_i2i_vs_fa2": 97.39
+          },
+          "sage3": {
+            "e2e_s": 21.001,
+            "calls": 750,
+            "tenengrad": 2964.94,
+            "psnr_vs_fa2": 22.882,
+            "clip_t2i": 29.797,
+            "ten_ratio_vs_fa2": 0.8682,
+            "dino_subj": 92.991,
+            "clip_i2i_vs_fa2": 96.266
+          }
+        }
+      },
+      {
+        "id": "cog_waterfall",
+        "prompt": "A towering waterfall plunging into a misty emerald canyon pool surrounded by lush ferns in bright morning sunlight.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 23.507,
+            "calls": 0,
+            "tenengrad": 13863.16,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 27.488,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 97.413,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 22.27,
+            "calls": 750,
+            "tenengrad": 12417.47,
+            "psnr_vs_fa2": 18.523,
+            "clip_t2i": 27.505,
+            "ten_ratio_vs_fa2": 0.8957,
+            "dino_subj": 96.634,
+            "clip_i2i_vs_fa2": 98.407
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 21.807,
+            "calls": 750,
+            "tenengrad": 13233.33,
+            "psnr_vs_fa2": 17.69,
+            "clip_t2i": 26.966,
+            "ten_ratio_vs_fa2": 0.9546,
+            "dino_subj": 97.448,
+            "clip_i2i_vs_fa2": 97.607
+          },
+          "sage2": {
+            "e2e_s": 19.907,
+            "calls": 750,
+            "tenengrad": 13379.46,
+            "psnr_vs_fa2": 23.926,
+            "clip_t2i": 27.451,
+            "ten_ratio_vs_fa2": 0.9651,
+            "dino_subj": 97.4,
+            "clip_i2i_vs_fa2": 99.24
+          },
+          "sage3": {
+            "e2e_s": 21.005,
+            "calls": 750,
+            "tenengrad": 11850.4,
+            "psnr_vs_fa2": 20.827,
+            "clip_t2i": 27.27,
+            "ten_ratio_vs_fa2": 0.8548,
+            "dino_subj": 97.974,
+            "clip_i2i_vs_fa2": 98.539
+          }
+        }
+      },
+      {
+        "id": "cog_snow_leopard",
+        "prompt": "A snow leopard walking silently along a snowy mountain ridge in soft morning light, wildlife documentary.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 23.492,
+            "calls": 0,
+            "tenengrad": 8306.37,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 29.602,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 81.959,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 22.267,
+            "calls": 750,
+            "tenengrad": 10695.66,
+            "psnr_vs_fa2": 20.719,
+            "clip_t2i": 27.445,
+            "ten_ratio_vs_fa2": 1.2876,
+            "dino_subj": 82.204,
+            "clip_i2i_vs_fa2": 92.522
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 21.793,
+            "calls": 750,
+            "tenengrad": 6424.64,
+            "psnr_vs_fa2": 20.005,
+            "clip_t2i": 29.088,
+            "ten_ratio_vs_fa2": 0.7735,
+            "dino_subj": 82.32,
+            "clip_i2i_vs_fa2": 95.178
+          },
+          "sage2": {
+            "e2e_s": 19.897,
+            "calls": 750,
+            "tenengrad": 8938.97,
+            "psnr_vs_fa2": 23.672,
+            "clip_t2i": 29.551,
+            "ten_ratio_vs_fa2": 1.0762,
+            "dino_subj": 82.174,
+            "clip_i2i_vs_fa2": 97.575
+          },
+          "sage3": {
+            "e2e_s": 21.022,
+            "calls": 750,
+            "tenengrad": 9457.95,
+            "psnr_vs_fa2": 20.165,
+            "clip_t2i": 28.005,
+            "ten_ratio_vs_fa2": 1.1386,
+            "dino_subj": 79.653,
+            "clip_i2i_vs_fa2": 95.629
+          }
+        }
+      },
+      {
+        "id": "cog_ocean_wave",
+        "prompt": "A massive glassy turquoise ocean wave curling in slow motion at sunrise with glowing translucent water spray.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 23.482,
+            "calls": 0,
+            "tenengrad": 5609.13,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 22.851,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 94.851,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 22.263,
+            "calls": 750,
+            "tenengrad": 5601.85,
+            "psnr_vs_fa2": 26.451,
+            "clip_t2i": 24.446,
+            "ten_ratio_vs_fa2": 0.9987,
+            "dino_subj": 93.926,
+            "clip_i2i_vs_fa2": 95.636
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 21.801,
+            "calls": 750,
+            "tenengrad": 5628.45,
+            "psnr_vs_fa2": 23.226,
+            "clip_t2i": 23.631,
+            "ten_ratio_vs_fa2": 1.0034,
+            "dino_subj": 95.846,
+            "clip_i2i_vs_fa2": 97.279
+          },
+          "sage2": {
+            "e2e_s": 19.886,
+            "calls": 750,
+            "tenengrad": 5686.16,
+            "psnr_vs_fa2": 29.598,
+            "clip_t2i": 23.07,
+            "ten_ratio_vs_fa2": 1.0137,
+            "dino_subj": 95.991,
+            "clip_i2i_vs_fa2": 99.36
+          },
+          "sage3": {
+            "e2e_s": 20.998,
+            "calls": 750,
+            "tenengrad": 6015.41,
+            "psnr_vs_fa2": 19.75,
+            "clip_t2i": 23.107,
+            "ten_ratio_vs_fa2": 1.0724,
+            "dino_subj": 97.135,
+            "clip_i2i_vs_fa2": 96.98
+          }
+        }
+      }
+    ],
+    "backends_tested": [
+      "fa2",
+      "open_vsqa_p16",
+      "open_vsqa_p64",
+      "sage2",
+      "sage3"
+    ],
+    "summary": {
+      "fa2": {
+        "e2e_s": 23.468,
+        "calls": 0.0,
+        "tenengrad": 7798.403,
+        "psnr_vs_fa2": 99.0,
+        "clip_t2i": 27.745,
+        "ten_ratio_vs_fa2": 1.0,
+        "dino_subj": 91.611,
+        "clip_i2i_vs_fa2": 100.0,
+        "e2e_speedup_vs_fa2": 1.0
+      },
+      "open_vsqa_p16": {
+        "e2e_s": 22.264,
+        "calls": 750.0,
+        "tenengrad": 7870.61,
+        "psnr_vs_fa2": 22.009,
+        "clip_t2i": 27.312,
+        "ten_ratio_vs_fa2": 0.998,
+        "dino_subj": 91.065,
+        "clip_i2i_vs_fa2": 95.762,
+        "e2e_speedup_vs_fa2": 1.054
+      },
+      "open_vsqa_p64": {
+        "e2e_s": 21.802,
+        "calls": 750.0,
+        "tenengrad": 6722.193,
+        "psnr_vs_fa2": 20.017,
+        "clip_t2i": 27.245,
+        "ten_ratio_vs_fa2": 0.8,
+        "dino_subj": 91.284,
+        "clip_i2i_vs_fa2": 95.824,
+        "e2e_speedup_vs_fa2": 1.076
+      },
+      "sage2": {
+        "e2e_s": 19.895,
+        "calls": 750.0,
+        "tenengrad": 7927.095,
+        "psnr_vs_fa2": 25.5,
+        "clip_t2i": 27.84,
+        "ten_ratio_vs_fa2": 1.035,
+        "dino_subj": 92.336,
+        "clip_i2i_vs_fa2": 98.391,
+        "e2e_speedup_vs_fa2": 1.18
+      },
+      "sage3": {
+        "e2e_s": 21.006,
+        "calls": 750.0,
+        "tenengrad": 7572.175,
+        "psnr_vs_fa2": 20.906,
+        "clip_t2i": 27.045,
+        "ten_ratio_vs_fa2": 0.984,
+        "dino_subj": 91.938,
+        "clip_i2i_vs_fa2": 96.854,
+        "e2e_speedup_vs_fa2": 1.117
+      }
+    }
+  },
+  "wan21_13b_complete": {
+    "model": "Wan2.1-T2V-1.3B-Diffusers (448x896x61, N=25,088, 20 steps, H=12, d=128)",
+    "per_prompt": [
+      {
+        "id": "tokyo_rain",
+        "prompt": "A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, photorealistic 35mm film.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 33.126,
+            "dit_s": 29.409,
+            "calls": 0,
+            "tenengrad": 28424.24,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 16.239,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 83.821,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 28.497,
+            "dit_s": 24.988,
+            "calls": 1200,
+            "tenengrad": 30972.56,
+            "psnr_vs_fa2": 26.162,
+            "clip_t2i": 17.116,
+            "ten_ratio_vs_fa2": 1.0897,
+            "dino_subj": 87.029,
+            "clip_i2i_vs_fa2": 91.708
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 29.633,
+            "dit_s": 26.125,
+            "calls": 1200,
+            "tenengrad": 31339.2,
+            "psnr_vs_fa2": 25.418,
+            "clip_t2i": 16.571,
+            "ten_ratio_vs_fa2": 1.1026,
+            "dino_subj": 88.034,
+            "clip_i2i_vs_fa2": 89.834
+          },
+          "sage2": {
+            "e2e_s": 26.929,
+            "dit_s": 23.42,
+            "calls": 1200,
+            "tenengrad": 32772.95,
+            "psnr_vs_fa2": 29.812,
+            "clip_t2i": 15.492,
+            "ten_ratio_vs_fa2": 1.153,
+            "dino_subj": 89.038,
+            "clip_i2i_vs_fa2": 96.811
+          },
+          "sage3": {
+            "e2e_s": 26.217,
+            "dit_s": 22.707,
+            "calls": 1200,
+            "tenengrad": 7484.47,
+            "psnr_vs_fa2": 18.096,
+            "clip_t2i": 20.485,
+            "ten_ratio_vs_fa2": 0.2633,
+            "dino_subj": 85.794,
+            "clip_i2i_vs_fa2": 80.749
+          },
+          "hybrid_s2_s3": {
+            "e2e_s": 26.357,
+            "dit_s": 22.851,
+            "calls": 1200,
+            "tenengrad": 31920.42,
+            "psnr_vs_fa2": 27.424,
+            "clip_t2i": 15.406,
+            "ten_ratio_vs_fa2": 1.123,
+            "dino_subj": 82.477,
+            "clip_i2i_vs_fa2": 91.139
+          }
+        }
+      },
+      {
+        "id": "snow_leopard",
+        "prompt": "A snow leopard walking silently along a snowy Himalayan mountain ridge in soft morning light, thick spotted fur rippling in the cold wind, telephoto wildlife documentary.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 32.935,
+            "dit_s": 29.415,
+            "calls": 0,
+            "tenengrad": 12380.84,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 30.053,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 94.354,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 28.474,
+            "dit_s": 24.969,
+            "calls": 1200,
+            "tenengrad": 6942.92,
+            "psnr_vs_fa2": 19.588,
+            "clip_t2i": 28.43,
+            "ten_ratio_vs_fa2": 0.5608,
+            "dino_subj": 89.764,
+            "clip_i2i_vs_fa2": 90.371
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 29.599,
+            "dit_s": 26.098,
+            "calls": 1200,
+            "tenengrad": 6542.7,
+            "psnr_vs_fa2": 19.813,
+            "clip_t2i": 29.174,
+            "ten_ratio_vs_fa2": 0.5285,
+            "dino_subj": 91.59,
+            "clip_i2i_vs_fa2": 91.165
+          },
+          "sage2": {
+            "e2e_s": 26.923,
+            "dit_s": 23.419,
+            "calls": 1200,
+            "tenengrad": 11965.92,
+            "psnr_vs_fa2": 35.871,
+            "clip_t2i": 29.922,
+            "ten_ratio_vs_fa2": 0.9665,
+            "dino_subj": 94.017,
+            "clip_i2i_vs_fa2": 99.796
+          },
+          "sage3": {
+            "e2e_s": 26.218,
+            "dit_s": 22.706,
+            "calls": 1200,
+            "tenengrad": 6805.73,
+            "psnr_vs_fa2": 14.811,
+            "clip_t2i": 27.174,
+            "ten_ratio_vs_fa2": 0.5497,
+            "dino_subj": 85.075,
+            "clip_i2i_vs_fa2": 81.72
+          },
+          "hybrid_s2_s3": {
+            "e2e_s": 26.365,
+            "dit_s": 22.854,
+            "calls": 1200,
+            "tenengrad": 9172.0,
+            "psnr_vs_fa2": 21.904,
+            "clip_t2i": 30.188,
+            "ten_ratio_vs_fa2": 0.7408,
+            "dino_subj": 95.142,
+            "clip_i2i_vs_fa2": 97.363
+          }
+        }
+      },
+      {
+        "id": "ocean_wave",
+        "prompt": "A massive glassy turquoise ocean barrel curling in slow motion at sunrise, golden sunlight glowing through translucent water spray, crisp underwater housing shot.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 32.938,
+            "dit_s": 29.422,
+            "calls": 0,
+            "tenengrad": 3272.38,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 23.171,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 92.91,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 28.49,
+            "dit_s": 24.978,
+            "calls": 1200,
+            "tenengrad": 3080.23,
+            "psnr_vs_fa2": 21.468,
+            "clip_t2i": 21.141,
+            "ten_ratio_vs_fa2": 0.9413,
+            "dino_subj": 79.359,
+            "clip_i2i_vs_fa2": 88.719
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 29.621,
+            "dit_s": 26.109,
+            "calls": 1200,
+            "tenengrad": 3210.58,
+            "psnr_vs_fa2": 20.961,
+            "clip_t2i": 23.652,
+            "ten_ratio_vs_fa2": 0.9811,
+            "dino_subj": 92.982,
+            "clip_i2i_vs_fa2": 90.746
+          },
+          "sage2": {
+            "e2e_s": 26.927,
+            "dit_s": 23.421,
+            "calls": 1200,
+            "tenengrad": 3128.67,
+            "psnr_vs_fa2": 30.935,
+            "clip_t2i": 22.388,
+            "ten_ratio_vs_fa2": 0.9561,
+            "dino_subj": 94.376,
+            "clip_i2i_vs_fa2": 96.825
+          },
+          "sage3": {
+            "e2e_s": 26.213,
+            "dit_s": 22.708,
+            "calls": 1200,
+            "tenengrad": 9791.48,
+            "psnr_vs_fa2": 17.149,
+            "clip_t2i": 19.104,
+            "ten_ratio_vs_fa2": 2.9922,
+            "dino_subj": 86.85,
+            "clip_i2i_vs_fa2": 81.4
+          },
+          "hybrid_s2_s3": {
+            "e2e_s": 26.361,
+            "dit_s": 22.854,
+            "calls": 1200,
+            "tenengrad": 3138.32,
+            "psnr_vs_fa2": 23.821,
+            "clip_t2i": 21.732,
+            "ten_ratio_vs_fa2": 0.959,
+            "dino_subj": 90.139,
+            "clip_i2i_vs_fa2": 86.123
+          }
+        }
+      },
+      {
+        "id": "violinist",
+        "prompt": "Close-up cinematic shot of a classical violinist playing passionately on a dimly lit concert hall stage, warm spotlight illuminating rosin dust drifting in the air.",
+        "backends": {
+          "fa2": {
+            "e2e_s": 32.934,
+            "dit_s": 29.419,
+            "calls": 0,
+            "tenengrad": 577.08,
+            "psnr_vs_fa2": 99.0,
+            "clip_t2i": 29.333,
+            "ten_ratio_vs_fa2": 1.0,
+            "dino_subj": 79.875,
+            "clip_i2i_vs_fa2": 100.0
+          },
+          "open_vsqa_p16": {
+            "e2e_s": 28.532,
+            "dit_s": 25.023,
+            "calls": 1200,
+            "tenengrad": 238.87,
+            "psnr_vs_fa2": 27.385,
+            "clip_t2i": 29.936,
+            "ten_ratio_vs_fa2": 0.4139,
+            "dino_subj": 67.532,
+            "clip_i2i_vs_fa2": 86.597
+          },
+          "open_vsqa_p64": {
+            "e2e_s": 29.67,
+            "dit_s": 26.159,
+            "calls": 1200,
+            "tenengrad": 291.89,
+            "psnr_vs_fa2": 27.206,
+            "clip_t2i": 29.236,
+            "ten_ratio_vs_fa2": 0.5058,
+            "dino_subj": 70.985,
+            "clip_i2i_vs_fa2": 86.385
+          },
+          "sage2": {
+            "e2e_s": 26.941,
+            "dit_s": 23.426,
+            "calls": 1200,
+            "tenengrad": 516.92,
+            "psnr_vs_fa2": 29.518,
+            "clip_t2i": 29.708,
+            "ten_ratio_vs_fa2": 0.8958,
+            "dino_subj": 79.529,
+            "clip_i2i_vs_fa2": 94.707
+          },
+          "sage3": {
+            "e2e_s": 26.229,
+            "dit_s": 22.717,
+            "calls": 1200,
+            "tenengrad": 104.67,
+            "psnr_vs_fa2": 23.884,
+            "clip_t2i": 29.624,
+            "ten_ratio_vs_fa2": 0.1814,
+            "dino_subj": 64.343,
+            "clip_i2i_vs_fa2": 79.005
+          },
+          "hybrid_s2_s3": {
+            "e2e_s": 26.374,
+            "dit_s": 22.864,
+            "calls": 1200,
+            "tenengrad": 235.82,
+            "psnr_vs_fa2": 27.78,
+            "clip_t2i": 30.297,
+            "ten_ratio_vs_fa2": 0.4086,
+            "dino_subj": 69.73,
+            "clip_i2i_vs_fa2": 89.707
+          }
+        }
+      }
+    ],
+    "backends_tested": [
+      "fa2",
+      "open_vsqa_p16",
+      "open_vsqa_p64",
+      "sage2",
+      "sage3",
+      "hybrid_s2_s3"
+    ],
+    "summary": {
+      "fa2": {
+        "e2e_s": 32.983,
+        "dit_s": 29.416,
+        "calls": 0.0,
+        "tenengrad": 11163.635,
+        "psnr_vs_fa2": 99.0,
+        "clip_t2i": 24.699,
+        "ten_ratio_vs_fa2": 1.0,
+        "dino_subj": 87.74,
+        "clip_i2i_vs_fa2": 100.0,
+        "e2e_speedup_vs_fa2": 1.0,
+        "dit_speedup_vs_fa2": 1.0
+      },
+      "open_vsqa_p16": {
+        "e2e_s": 28.498,
+        "dit_s": 24.989,
+        "calls": 1200.0,
+        "tenengrad": 10308.645,
+        "psnr_vs_fa2": 23.651,
+        "clip_t2i": 24.156,
+        "ten_ratio_vs_fa2": 0.751,
+        "dino_subj": 80.921,
+        "clip_i2i_vs_fa2": 89.349,
+        "e2e_speedup_vs_fa2": 1.157,
+        "dit_speedup_vs_fa2": 1.177
+      },
+      "open_vsqa_p64": {
+        "e2e_s": 29.631,
+        "dit_s": 26.123,
+        "calls": 1200.0,
+        "tenengrad": 10346.093,
+        "psnr_vs_fa2": 23.349,
+        "clip_t2i": 24.658,
+        "ten_ratio_vs_fa2": 0.78,
+        "dino_subj": 85.898,
+        "clip_i2i_vs_fa2": 89.532,
+        "e2e_speedup_vs_fa2": 1.113,
+        "dit_speedup_vs_fa2": 1.126
+      },
+      "sage2": {
+        "e2e_s": 26.93,
+        "dit_s": 23.421,
+        "calls": 1200.0,
+        "tenengrad": 12096.115,
+        "psnr_vs_fa2": 31.534,
+        "clip_t2i": 24.378,
+        "ten_ratio_vs_fa2": 0.993,
+        "dino_subj": 89.24,
+        "clip_i2i_vs_fa2": 97.035,
+        "e2e_speedup_vs_fa2": 1.225,
+        "dit_speedup_vs_fa2": 1.256
+      },
+      "sage3": {
+        "e2e_s": 26.219,
+        "dit_s": 22.709,
+        "calls": 1200.0,
+        "tenengrad": 6046.587,
+        "psnr_vs_fa2": 18.485,
+        "clip_t2i": 24.097,
+        "ten_ratio_vs_fa2": 0.997,
+        "dino_subj": 80.516,
+        "clip_i2i_vs_fa2": 80.719,
+        "e2e_speedup_vs_fa2": 1.258,
+        "dit_speedup_vs_fa2": 1.295
+      },
+      "hybrid_s2_s3": {
+        "e2e_s": 26.364,
+        "dit_s": 22.856,
+        "calls": 1200.0,
+        "tenengrad": 11116.64,
+        "psnr_vs_fa2": 25.232,
+        "clip_t2i": 24.406,
+        "ten_ratio_vs_fa2": 0.808,
+        "dino_subj": 84.372,
+        "clip_i2i_vs_fa2": 91.083,
+        "e2e_speedup_vs_fa2": 1.251,
+        "dit_speedup_vs_fa2": 1.287
+      }
+    }
+  },
+  "flux_mmdit_12b": {
+    "model": "shuttleai/shuttle-3-diffusion (12B FLUX.1-schnell MMDiT, H=24, d=128, 4 steps)",
+    "1024x1024": {
+      "per_prompt": [
+        {
+          "id": "flux_tokyo_neon",
+          "prompt": "Cinematic night street photograph of a rainy neon alley in Tokyo with reflections on wet asphalt, 35mm film grain, ultra detailed.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 1.259,
+              "dit_s": 1.116,
+              "calls": 0,
+              "tenengrad": 29545.97,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 25.643,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 1.247,
+              "dit_s": 1.104,
+              "calls": 228,
+              "tenengrad": 29047.62,
+              "psnr_vs_fa2": 15.298,
+              "clip_t2i": 27.923,
+              "ten_ratio_vs_fa2": 0.9831,
+              "clip_i2i_vs_fa2": 97.994
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 1.261,
+              "dit_s": 1.121,
+              "calls": 228,
+              "tenengrad": 29672.25,
+              "psnr_vs_fa2": 14.702,
+              "clip_t2i": 27.986,
+              "ten_ratio_vs_fa2": 1.0043,
+              "clip_i2i_vs_fa2": 97.49
+            },
+            "sage2": {
+              "e2e_s": 1.199,
+              "dit_s": 1.06,
+              "calls": 228,
+              "tenengrad": 28397.85,
+              "psnr_vs_fa2": 21.47,
+              "clip_t2i": 26.444,
+              "ten_ratio_vs_fa2": 0.9611,
+              "clip_i2i_vs_fa2": 99.121
+            },
+            "sage3": {
+              "e2e_s": 1.207,
+              "dit_s": 1.067,
+              "calls": 228,
+              "tenengrad": 29312.06,
+              "psnr_vs_fa2": 16.441,
+              "clip_t2i": 25.497,
+              "ten_ratio_vs_fa2": 0.9921,
+              "clip_i2i_vs_fa2": 99.087
+            }
+          }
+        },
+        {
+          "id": "flux_snow_leopard",
+          "prompt": "National Geographic telephoto portrait of a snow leopard on a snowy Himalayan ridge in golden sunrise light, razor sharp fur detail.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 1.255,
+              "dit_s": 1.116,
+              "calls": 0,
+              "tenengrad": 7794.1,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 33.87,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 1.241,
+              "dit_s": 1.102,
+              "calls": 228,
+              "tenengrad": 7744.76,
+              "psnr_vs_fa2": 17.032,
+              "clip_t2i": 32.346,
+              "ten_ratio_vs_fa2": 0.9937,
+              "clip_i2i_vs_fa2": 98.467
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 1.261,
+              "dit_s": 1.12,
+              "calls": 228,
+              "tenengrad": 7409.94,
+              "psnr_vs_fa2": 16.725,
+              "clip_t2i": 32.602,
+              "ten_ratio_vs_fa2": 0.9507,
+              "clip_i2i_vs_fa2": 98.482
+            },
+            "sage2": {
+              "e2e_s": 1.201,
+              "dit_s": 1.061,
+              "calls": 228,
+              "tenengrad": 7842.41,
+              "psnr_vs_fa2": 28.871,
+              "clip_t2i": 33.808,
+              "ten_ratio_vs_fa2": 1.0062,
+              "clip_i2i_vs_fa2": 99.912
+            },
+            "sage3": {
+              "e2e_s": 1.206,
+              "dit_s": 1.067,
+              "calls": 228,
+              "tenengrad": 7439.2,
+              "psnr_vs_fa2": 18.974,
+              "clip_t2i": 33.172,
+              "ten_ratio_vs_fa2": 0.9545,
+              "clip_i2i_vs_fa2": 99.06
+            }
+          }
+        },
+        {
+          "id": "flux_clockwork",
+          "prompt": "Extreme macro studio photograph of intricate gleaming brass gears and ruby jewels inside an antique Swiss mechanical pocket watch.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 1.255,
+              "dit_s": 1.116,
+              "calls": 0,
+              "tenengrad": 11115.79,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 24.949,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 1.241,
+              "dit_s": 1.103,
+              "calls": 228,
+              "tenengrad": 11772.05,
+              "psnr_vs_fa2": 15.214,
+              "clip_t2i": 25.162,
+              "ten_ratio_vs_fa2": 1.059,
+              "clip_i2i_vs_fa2": 99.094
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 1.261,
+              "dit_s": 1.121,
+              "calls": 228,
+              "tenengrad": 11944.08,
+              "psnr_vs_fa2": 15.019,
+              "clip_t2i": 25.026,
+              "ten_ratio_vs_fa2": 1.0745,
+              "clip_i2i_vs_fa2": 99.095
+            },
+            "sage2": {
+              "e2e_s": 1.2,
+              "dit_s": 1.061,
+              "calls": 228,
+              "tenengrad": 11350.92,
+              "psnr_vs_fa2": 24.459,
+              "clip_t2i": 25.229,
+              "ten_ratio_vs_fa2": 1.0212,
+              "clip_i2i_vs_fa2": 99.826
+            },
+            "sage3": {
+              "e2e_s": 1.207,
+              "dit_s": 1.067,
+              "calls": 228,
+              "tenengrad": 11040.8,
+              "psnr_vs_fa2": 16.424,
+              "clip_t2i": 25.64,
+              "ten_ratio_vs_fa2": 0.9933,
+              "clip_i2i_vs_fa2": 99.426
+            }
+          }
+        },
+        {
+          "id": "flux_library",
+          "prompt": "Architectural wide-angle photograph of a grand historic wooden library with towering bookshelves, warm brass lamps, and sunbeams.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 1.255,
+              "dit_s": 1.117,
+              "calls": 0,
+              "tenengrad": 36092.34,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 29.705,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 1.243,
+              "dit_s": 1.103,
+              "calls": 228,
+              "tenengrad": 32611.3,
+              "psnr_vs_fa2": 13.379,
+              "clip_t2i": 28.804,
+              "ten_ratio_vs_fa2": 0.9036,
+              "clip_i2i_vs_fa2": 98.888
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 1.262,
+              "dit_s": 1.121,
+              "calls": 228,
+              "tenengrad": 32322.45,
+              "psnr_vs_fa2": 13.023,
+              "clip_t2i": 29.63,
+              "ten_ratio_vs_fa2": 0.8955,
+              "clip_i2i_vs_fa2": 98.703
+            },
+            "sage2": {
+              "e2e_s": 1.2,
+              "dit_s": 1.061,
+              "calls": 228,
+              "tenengrad": 35839.64,
+              "psnr_vs_fa2": 21.562,
+              "clip_t2i": 29.29,
+              "ten_ratio_vs_fa2": 0.993,
+              "clip_i2i_vs_fa2": 99.725
+            },
+            "sage3": {
+              "e2e_s": 1.207,
+              "dit_s": 1.068,
+              "calls": 228,
+              "tenengrad": 33752.29,
+              "psnr_vs_fa2": 15.072,
+              "clip_t2i": 28.772,
+              "ten_ratio_vs_fa2": 0.9352,
+              "clip_i2i_vs_fa2": 99.089
+            }
+          }
+        },
+        {
+          "id": "flux_espresso",
+          "prompt": "High-speed macro photograph of rich golden espresso crema pouring into a crystal glass cup on a dark slate counter.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 1.255,
+              "dit_s": 1.116,
+              "calls": 0,
+              "tenengrad": 5319.0,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 26.243,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 1.243,
+              "dit_s": 1.103,
+              "calls": 228,
+              "tenengrad": 6119.89,
+              "psnr_vs_fa2": 17.826,
+              "clip_t2i": 26.197,
+              "ten_ratio_vs_fa2": 1.1506,
+              "clip_i2i_vs_fa2": 98.782
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 1.261,
+              "dit_s": 1.121,
+              "calls": 228,
+              "tenengrad": 5963.63,
+              "psnr_vs_fa2": 18.1,
+              "clip_t2i": 25.717,
+              "ten_ratio_vs_fa2": 1.1212,
+              "clip_i2i_vs_fa2": 98.953
+            },
+            "sage2": {
+              "e2e_s": 1.201,
+              "dit_s": 1.061,
+              "calls": 228,
+              "tenengrad": 5306.49,
+              "psnr_vs_fa2": 28.638,
+              "clip_t2i": 26.895,
+              "ten_ratio_vs_fa2": 0.9976,
+              "clip_i2i_vs_fa2": 99.782
+            },
+            "sage3": {
+              "e2e_s": 1.207,
+              "dit_s": 1.068,
+              "calls": 228,
+              "tenengrad": 5040.86,
+              "psnr_vs_fa2": 19.171,
+              "clip_t2i": 26.092,
+              "ten_ratio_vs_fa2": 0.9477,
+              "clip_i2i_vs_fa2": 98.81
+            }
+          }
+        },
+        {
+          "id": "flux_astronaut",
+          "prompt": "Cinematic IMAX photograph of an astronaut in a weathered white spacesuit standing on rust-red Martian sand dunes under a pale blue sunset.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 1.255,
+              "dit_s": 1.116,
+              "calls": 0,
+              "tenengrad": 7109.91,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 28.866,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 1.241,
+              "dit_s": 1.102,
+              "calls": 228,
+              "tenengrad": 6487.92,
+              "psnr_vs_fa2": 14.222,
+              "clip_t2i": 27.956,
+              "ten_ratio_vs_fa2": 0.9125,
+              "clip_i2i_vs_fa2": 98.593
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 1.261,
+              "dit_s": 1.121,
+              "calls": 228,
+              "tenengrad": 6582.9,
+              "psnr_vs_fa2": 13.898,
+              "clip_t2i": 28.676,
+              "ten_ratio_vs_fa2": 0.9259,
+              "clip_i2i_vs_fa2": 97.931
+            },
+            "sage2": {
+              "e2e_s": 1.201,
+              "dit_s": 1.061,
+              "calls": 228,
+              "tenengrad": 7158.4,
+              "psnr_vs_fa2": 31.744,
+              "clip_t2i": 28.908,
+              "ten_ratio_vs_fa2": 1.0068,
+              "clip_i2i_vs_fa2": 99.918
+            },
+            "sage3": {
+              "e2e_s": 1.209,
+              "dit_s": 1.069,
+              "calls": 228,
+              "tenengrad": 7118.32,
+              "psnr_vs_fa2": 24.585,
+              "clip_t2i": 28.489,
+              "ten_ratio_vs_fa2": 1.0012,
+              "clip_i2i_vs_fa2": 99.53
+            }
+          }
+        }
+      ],
+      "summary": {
+        "fa2": {
+          "e2e_s": 1.256,
+          "dit_s": 1.116,
+          "calls": 0.0,
+          "tenengrad": 16162.852,
+          "psnr_vs_fa2": 99.0,
+          "clip_t2i": 28.213,
+          "ten_ratio_vs_fa2": 1.0,
+          "clip_i2i_vs_fa2": 100.0,
+          "e2e_speedup_vs_fa2": 1.0,
+          "dit_speedup_vs_fa2": 1.0
+        },
+        "open_vsqa_p16": {
+          "e2e_s": 1.243,
+          "dit_s": 1.103,
+          "calls": 228.0,
+          "tenengrad": 15630.59,
+          "psnr_vs_fa2": 15.495,
+          "clip_t2i": 28.065,
+          "ten_ratio_vs_fa2": 1.0,
+          "clip_i2i_vs_fa2": 98.636,
+          "e2e_speedup_vs_fa2": 1.01,
+          "dit_speedup_vs_fa2": 1.012
+        },
+        "open_vsqa_p64": {
+          "e2e_s": 1.261,
+          "dit_s": 1.121,
+          "calls": 228.0,
+          "tenengrad": 15649.208,
+          "psnr_vs_fa2": 15.244,
+          "clip_t2i": 28.273,
+          "ten_ratio_vs_fa2": 0.995,
+          "clip_i2i_vs_fa2": 98.442,
+          "e2e_speedup_vs_fa2": 0.996,
+          "dit_speedup_vs_fa2": 0.996
+        },
+        "sage2": {
+          "e2e_s": 1.2,
+          "dit_s": 1.061,
+          "calls": 228.0,
+          "tenengrad": 15982.618,
+          "psnr_vs_fa2": 26.124,
+          "clip_t2i": 28.429,
+          "ten_ratio_vs_fa2": 0.998,
+          "clip_i2i_vs_fa2": 99.714,
+          "e2e_speedup_vs_fa2": 1.046,
+          "dit_speedup_vs_fa2": 1.052
+        },
+        "sage3": {
+          "e2e_s": 1.207,
+          "dit_s": 1.068,
+          "calls": 228.0,
+          "tenengrad": 15617.255,
+          "psnr_vs_fa2": 18.445,
+          "clip_t2i": 27.944,
+          "ten_ratio_vs_fa2": 0.971,
+          "clip_i2i_vs_fa2": 99.167,
+          "e2e_speedup_vs_fa2": 1.04,
+          "dit_speedup_vs_fa2": 1.045
+        }
+      }
+    },
+    "2048x2048": {
+      "per_prompt": [
+        {
+          "id": "flux_tokyo_neon",
+          "prompt": "Cinematic night street photograph of a rainy neon alley in Tokyo with reflections on wet asphalt, 35mm film grain, ultra detailed.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 6.565,
+              "dit_s": 6.011,
+              "calls": 0,
+              "tenengrad": 20762.89,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 30.435,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 5.89,
+              "dit_s": 5.333,
+              "calls": 228,
+              "tenengrad": 15629.05,
+              "psnr_vs_fa2": 10.307,
+              "clip_t2i": 30.03,
+              "ten_ratio_vs_fa2": 0.7527,
+              "clip_i2i_vs_fa2": 97.006
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 6.073,
+              "dit_s": 5.518,
+              "calls": 228,
+              "tenengrad": 14636.33,
+              "psnr_vs_fa2": 10.308,
+              "clip_t2i": 29.59,
+              "ten_ratio_vs_fa2": 0.7049,
+              "clip_i2i_vs_fa2": 95.973
+            },
+            "sage2": {
+              "e2e_s": 5.63,
+              "dit_s": 5.074,
+              "calls": 228,
+              "tenengrad": 19880.01,
+              "psnr_vs_fa2": 24.593,
+              "clip_t2i": 30.309,
+              "ten_ratio_vs_fa2": 0.9575,
+              "clip_i2i_vs_fa2": 99.056
+            },
+            "sage3": {
+              "e2e_s": 5.561,
+              "dit_s": 5.003,
+              "calls": 228,
+              "tenengrad": 19165.9,
+              "psnr_vs_fa2": 16.57,
+              "clip_t2i": 30.527,
+              "ten_ratio_vs_fa2": 0.9231,
+              "clip_i2i_vs_fa2": 98.005
+            }
+          }
+        },
+        {
+          "id": "flux_snow_leopard",
+          "prompt": "National Geographic telephoto portrait of a snow leopard on a snowy Himalayan ridge in golden sunrise light, razor sharp fur detail.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 6.57,
+              "dit_s": 6.013,
+              "calls": 0,
+              "tenengrad": 4335.03,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 33.856,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 5.893,
+              "dit_s": 5.336,
+              "calls": 228,
+              "tenengrad": 4225.26,
+              "psnr_vs_fa2": 15.948,
+              "clip_t2i": 34.563,
+              "ten_ratio_vs_fa2": 0.9747,
+              "clip_i2i_vs_fa2": 94.901
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 6.075,
+              "dit_s": 5.518,
+              "calls": 228,
+              "tenengrad": 4015.67,
+              "psnr_vs_fa2": 16.088,
+              "clip_t2i": 35.041,
+              "ten_ratio_vs_fa2": 0.9263,
+              "clip_i2i_vs_fa2": 93.837
+            },
+            "sage2": {
+              "e2e_s": 5.629,
+              "dit_s": 5.074,
+              "calls": 228,
+              "tenengrad": 4282.74,
+              "psnr_vs_fa2": 29.182,
+              "clip_t2i": 31.747,
+              "ten_ratio_vs_fa2": 0.9879,
+              "clip_i2i_vs_fa2": 91.753
+            },
+            "sage3": {
+              "e2e_s": 5.56,
+              "dit_s": 5.004,
+              "calls": 228,
+              "tenengrad": 3407.64,
+              "psnr_vs_fa2": 20.964,
+              "clip_t2i": 31.34,
+              "ten_ratio_vs_fa2": 0.7861,
+              "clip_i2i_vs_fa2": 90.321
+            }
+          }
+        },
+        {
+          "id": "flux_clockwork",
+          "prompt": "Extreme macro studio photograph of intricate gleaming brass gears and ruby jewels inside an antique Swiss mechanical pocket watch.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 6.572,
+              "dit_s": 6.015,
+              "calls": 0,
+              "tenengrad": 6780.38,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 27.442,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 5.892,
+              "dit_s": 5.337,
+              "calls": 228,
+              "tenengrad": 7205.36,
+              "psnr_vs_fa2": 11.69,
+              "clip_t2i": 27.204,
+              "ten_ratio_vs_fa2": 1.0627,
+              "clip_i2i_vs_fa2": 97.932
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 6.077,
+              "dit_s": 5.52,
+              "calls": 228,
+              "tenengrad": 7652.88,
+              "psnr_vs_fa2": 10.779,
+              "clip_t2i": 28.556,
+              "ten_ratio_vs_fa2": 1.1287,
+              "clip_i2i_vs_fa2": 97.867
+            },
+            "sage2": {
+              "e2e_s": 5.633,
+              "dit_s": 5.075,
+              "calls": 228,
+              "tenengrad": 6636.22,
+              "psnr_vs_fa2": 21.75,
+              "clip_t2i": 27.082,
+              "ten_ratio_vs_fa2": 0.9787,
+              "clip_i2i_vs_fa2": 99.169
+            },
+            "sage3": {
+              "e2e_s": 5.564,
+              "dit_s": 5.004,
+              "calls": 228,
+              "tenengrad": 6624.79,
+              "psnr_vs_fa2": 12.868,
+              "clip_t2i": 27.366,
+              "ten_ratio_vs_fa2": 0.9771,
+              "clip_i2i_vs_fa2": 97.838
+            }
+          }
+        },
+        {
+          "id": "flux_library",
+          "prompt": "Architectural wide-angle photograph of a grand historic wooden library with towering bookshelves, warm brass lamps, and sunbeams.",
+          "backends": {
+            "fa2": {
+              "e2e_s": 6.573,
+              "dit_s": 6.016,
+              "calls": 0,
+              "tenengrad": 25171.46,
+              "psnr_vs_fa2": 99.0,
+              "clip_t2i": 28.756,
+              "ten_ratio_vs_fa2": 1.0,
+              "clip_i2i_vs_fa2": 100.0
+            },
+            "open_vsqa_p16": {
+              "e2e_s": 5.894,
+              "dit_s": 5.338,
+              "calls": 228,
+              "tenengrad": 19069.82,
+              "psnr_vs_fa2": 11.436,
+              "clip_t2i": 27.55,
+              "ten_ratio_vs_fa2": 0.7576,
+              "clip_i2i_vs_fa2": 97.541
+            },
+            "open_vsqa_p64": {
+              "e2e_s": 6.078,
+              "dit_s": 5.521,
+              "calls": 228,
+              "tenengrad": 20955.91,
+              "psnr_vs_fa2": 11.425,
+              "clip_t2i": 27.382,
+              "ten_ratio_vs_fa2": 0.8325,
+              "clip_i2i_vs_fa2": 97.554
+            },
+            "sage2": {
+              "e2e_s": 5.634,
+              "dit_s": 5.077,
+              "calls": 228,
+              "tenengrad": 25808.52,
+              "psnr_vs_fa2": 20.947,
+              "clip_t2i": 28.15,
+              "ten_ratio_vs_fa2": 1.0253,
+              "clip_i2i_vs_fa2": 99.485
+            },
+            "sage3": {
+              "e2e_s": 5.564,
+              "dit_s": 5.006,
+              "calls": 228,
+              "tenengrad": 21959.38,
+              "psnr_vs_fa2": 13.873,
+              "clip_t2i": 29.555,
+              "ten_ratio_vs_fa2": 0.8724,
+              "clip_i2i_vs_fa2": 98.158
+            }
+          }
+        }
+      ],
+      "summary": {
+        "fa2": {
+          "e2e_s": 6.57,
+          "dit_s": 6.014,
+          "calls": 0.0,
+          "tenengrad": 14262.44,
+          "psnr_vs_fa2": 99.0,
+          "clip_t2i": 30.122,
+          "ten_ratio_vs_fa2": 1.0,
+          "clip_i2i_vs_fa2": 100.0,
+          "e2e_speedup_vs_fa2": 1.0,
+          "dit_speedup_vs_fa2": 1.0
+        },
+        "open_vsqa_p16": {
+          "e2e_s": 5.892,
+          "dit_s": 5.336,
+          "calls": 228.0,
+          "tenengrad": 11532.372,
+          "psnr_vs_fa2": 12.345,
+          "clip_t2i": 29.837,
+          "ten_ratio_vs_fa2": 0.887,
+          "clip_i2i_vs_fa2": 96.845,
+          "e2e_speedup_vs_fa2": 1.115,
+          "dit_speedup_vs_fa2": 1.127
+        },
+        "open_vsqa_p64": {
+          "e2e_s": 6.076,
+          "dit_s": 5.519,
+          "calls": 228.0,
+          "tenengrad": 11815.198,
+          "psnr_vs_fa2": 12.15,
+          "clip_t2i": 30.142,
+          "ten_ratio_vs_fa2": 0.898,
+          "clip_i2i_vs_fa2": 96.308,
+          "e2e_speedup_vs_fa2": 1.081,
+          "dit_speedup_vs_fa2": 1.09
+        },
+        "sage2": {
+          "e2e_s": 5.631,
+          "dit_s": 5.075,
+          "calls": 228.0,
+          "tenengrad": 14151.873,
+          "psnr_vs_fa2": 24.118,
+          "clip_t2i": 29.322,
+          "ten_ratio_vs_fa2": 0.987,
+          "clip_i2i_vs_fa2": 97.366,
+          "e2e_speedup_vs_fa2": 1.167,
+          "dit_speedup_vs_fa2": 1.185
+        },
+        "sage3": {
+          "e2e_s": 5.562,
+          "dit_s": 5.004,
+          "calls": 228.0,
+          "tenengrad": 12789.428,
+          "psnr_vs_fa2": 16.069,
+          "clip_t2i": 29.697,
+          "ten_ratio_vs_fa2": 0.89,
+          "clip_i2i_vs_fa2": 96.081,
+          "e2e_speedup_vs_fa2": 1.181,
+          "dit_speedup_vs_fa2": 1.202
+        }
+      }
+    }
+  }
+}

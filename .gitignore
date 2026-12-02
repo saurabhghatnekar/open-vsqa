@@ -12,3 +12,4 @@ docs/STUDY_GUIDE.*
 docs/study_guide.*
 .env
 *.log
+data/

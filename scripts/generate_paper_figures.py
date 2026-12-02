@@ -358,18 +358,171 @@ def make_fig4(sage3, rtx5090):
     save_fig(fig, "fig4_e2e_and_memory_wall")
 
 
+def make_fig5(llm_data):
+    """Fig 5: (a) 128K Causal LLM Prefill Throughput (8K->128K); (b) Quadratic O(N^2) delta_s VRAM Explosion vs O(Hd) Smooth-K/V."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.2, 2.95), constrained_layout=True)
+
+    rows = [r for r in llm_data["llm_128k_microbench"] if r["label"].startswith("Llama3-8B_")]
+    ns = [r["N"] / 1024.0 for r in rows]  # 8, 16, 32, 64, 128
+    vsqa_tf = [r["vsqa_e2e_tflops"] for r in rows]
+    s3_tf   = [r["sage3_tflops"] for r in rows]
+    s2_tf   = [r["sage2_tflops"] for r in rows]
+    fa_tf   = [r["fa2_tflops"] for r in rows]
+
+    x = np.arange(len(ns))
+    xlabels = ["8K", "16K", "32K", "64K", "128K"]
+
+    ax1.plot(x, vsqa_tf, "^-", color=C_VSQA, lw=2.1, ms=6.0, label="Open-VSQA Universal (FP4, native GQA)")
+    ax1.plot(x, s3_tf, "D-.", color=C_SAGE3, lw=1.6, ms=4.8, label="Official SageAttention3 (FP4, repeat KV)")
+    ax1.plot(x, s2_tf, "s--", color=C_TRITON, lw=1.6, ms=4.8, label="Official SageAttention2++ (INT8/FP8)")
+    ax1.plot(x, fa_tf, "o:", color=C_FA2, lw=1.5, ms=4.5, label="PyTorch BF16 FA2 (native GQA)")
+
+    ax1.annotate("762.6 TFLOPS\n(2.20$\\times$ FA2, 1.18$\\times$ Sage2)",
+                 xy=(4, vsqa_tf[-1]), xytext=(3.32, 845),
+                 fontsize=6.3, fontweight="bold", color=C_VSQA, ha="center",
+                 arrowprops=dict(arrowstyle="->", color=C_VSQA, lw=0.85))
+
+    # Crisp Qwen2.5-7B 128K E2E callout box in lower-right whitespace
+    ax1.text(0.41, 0.04,
+             "Qwen2.5-7B E2E (28/28 layers):\n"
+             "• Open-VSQA: 4/4 NIAH (128K: 9.94s, 1.53$\\times$)\n"
+             "• WT2 PPL: 5.82 vs 5.76 BF16 (+0.06)\n"
+             "• SageAttn3: 0/4 NIAH, XID-13 crash @ 128K",
+             transform=ax1.transAxes, fontsize=5.7, va="bottom", ha="left",
+             bbox=dict(boxstyle="round,pad=0.35", fc="#f8fafc", ec="#94a3b8", lw=0.7))
+
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(xlabels)
+    ax1.set_xlabel("Causal Sequence Length $N$ (Llama-3-8B GQA 32:8, $d=128$)")
+    ax1.set_ylabel("End-to-End Attention Throughput (TFLOPS)")
+    ax1.set_title("(a) 128K-Context Causal LLM Prefill Throughput")
+    ax1.set_ylim(180, 955)
+    ax1.legend(loc="upper left", frameon=True, framealpha=0.95, edgecolor="#cccccc", fontsize=5.9)
+
+    # Panel (b): Extra Attention Workspace VRAM (GB) — Quadratic O(N^2) vs Linear O(N) + O(Hd)
+    vsqa_gb = [r["vsqa_extra_vram_gb"] for r in rows]
+    s3_gb   = [r["sage3_extra_vram_gb"] for r in rows]
+    s2_gb   = [r["sage2_extra_vram_gb"] for r in rows]
+    fa_gb   = [r["fa2_extra_vram_gb"] for r in rows]
+
+    ax2.plot(x, s3_gb, "D-", color=C_RED, lw=2.0, ms=5.5, label="SageAttention3 ($\\Omega(BHN^2/B_M)$ $\\delta_s$)")
+    ax2.fill_between(x, vsqa_gb, s3_gb, color=C_RED, alpha=0.09)
+    ax2.plot(x, vsqa_gb, "^-", color=C_VSQA, lw=2.1, ms=6.0, label="Open-VSQA ($O(H_{kv}d)$ smooth + linear FP4)")
+    ax2.plot(x, s2_gb, "s--", color=C_TRITON, lw=1.4, ms=4.5, label="SageAttention2++ (linear INT8/FP8)")
+    ax2.plot(x, fa_gb, "o:", color=C_FA2, lw=1.4, ms=4.2, label="PyTorch BF16 FA2")
+
+    ax2.axhline(24.0, color="#6b7280", ls="--", lw=1.0, alpha=0.85)
+    ax2.text(0.06, 24.8, "24 GB Consumer GPU (RTX 4090) Total VRAM", fontsize=6.2, color="#374151", style="italic")
+
+    ax2.annotate("+26.26 GB\n(18.5$\\times$ higher!)", xy=(4, s3_gb[-1]), xytext=(2.82, 18.8),
+                 fontsize=6.5, fontweight="bold", color=C_RED, ha="center",
+                 arrowprops=dict(arrowstyle="->", color=C_RED, lw=0.9))
+    ax2.annotate("+1.42 GB", xy=(4, vsqa_gb[-1]), xytext=(3.10, 5.2),
+                 fontsize=6.5, fontweight="bold", color=C_VSQA, ha="center",
+                 arrowprops=dict(arrowstyle="->", color=C_VSQA, lw=0.9))
+
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(xlabels)
+    ax2.set_xlabel("Causal Sequence Length $N$ (Llama-3-8B GQA 32:8, $d=128$)")
+    ax2.set_ylabel("Peak Attention Workspace VRAM (GB)")
+    ax2.set_title("(b) $O(H_{kv}d)$ vs. $\\Omega(BHN^2/B_M)$ Workspace Memory Wall")
+    ax2.set_ylim(-0.8, 30.0)
+    ax2.legend(loc="center left", bbox_to_anchor=(0.01, 0.56), frameon=True, framealpha=0.95, edgecolor="#cccccc", fontsize=5.9)
+
+    save_fig(fig, "fig5_llm_128k_and_vram")
+
+
+def make_fig6(tier2, nonwan):
+    """Fig 6: (a) 180-Video Sharpness-Recovery Pareto; (b) Non-Wan & Complete-Baseline E2E Fidelity (Wan2.1, CogVideoX d=64, FLUX-12B)."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.2, 3.0), constrained_layout=True)
+
+    # Panel (a): 180-video Sharpness-Recovery Pareto (Latency vs Tenengrad Ratio)
+    s = tier2["summary"]
+    pts = [
+        ("vsqa_v5_all",       "100% NVFP4 (v5)\n0.923 (Aes 6.02)",           C_V0,     "o", (3.00, 0.903), "left"),
+        ("hybrid_s4_last10",  "Hybrid S4-L10 (6.25% BF16)\n0.962 (Aes 6.03)", C_VSQA,   "*", (2.58, 1.007), "left"),
+        ("hybrid_s4_last20",  "Hybrid S4-L20 (12.5%)\n0.969 (Lap 0.998)",     C_TRITON, "s", (4.55, 1.007), "center"),
+        ("hybrid_s4_full",    "Hybrid S4-Full (25%)\n0.965",                  C_WARN,   "D", (4.05, 0.935), "left"),
+        ("hybrid_s1_s4_full", "Hybrid S1+S4 (50%)\n0.974",                    C_JET,    "^", (4.72, 0.954), "center"),
+        ("bf16_sla",          "100% BF16 SLA\n(Ref 1.000)",                   C_FA2,    "P", (5.55, 0.976), "center"),
+    ]
+    xs = [s[k]["e2e_s"]["mean"] for k, *_ in pts]
+    ys = [s[k]["ten_ratio_vs_bf16"]["mean"] for k, *_ in pts]
+    yerr = [s[k]["ten_ratio_vs_bf16"]["ci95"] for k, *_ in pts]
+
+    # Connect Pareto trajectory
+    ax1.plot(xs, ys, "-", color="#cbd5e1", lw=1.4, zorder=1)
+    ax1.axvline(3.81, color=C_TRITON, ls="--", lw=1.1, alpha=0.8)
+    ax1.text(3.86, 0.896, "Real-Time (3.81s)", ha="left", va="bottom", fontsize=6.0, color=C_TRITON, fontweight="bold")
+
+    for (k, txt, col, mk, (tx, ty), ha_mode), xi, yi, ei in zip(pts, xs, ys, yerr):
+        ms = 11.5 if mk == "*" else 6.5
+        ax1.errorbar(xi, yi, yerr=ei, fmt=mk, color=col, ms=ms, capsize=2.5, elinewidth=0.9,
+                     markeredgecolor="#111111", markeredgewidth=0.5, zorder=3)
+        fw = "bold" if k == "hybrid_s4_last10" else "normal"
+        arr_col = col if k == "hybrid_s4_last10" else "#64748b"
+        ax1.annotate(txt, xy=(xi, yi), xytext=(tx, ty), ha=ha_mode,
+                     fontsize=5.8, fontweight=fw, color=col if k == "hybrid_s4_last10" else "#1f2937",
+                     arrowprops=dict(arrowstyle="->", color=arr_col, lw=0.75, shrinkA=1, shrinkB=4))
+
+    ax1.set_xlabel("480p 4-Step E2E Latency (s, Lower is Faster)")
+    ax1.set_ylabel("Tenengrad Sobel Sharpness Ratio vs. BF16 SLA")
+    ax1.set_title("(a) 180-Video Sharpness-Recovery Pareto (30 Prompts)")
+    ax1.set_xlim(2.52, 5.98)
+    ax1.set_ylim(0.892, 1.028)
+
+    # Panel (b): Multi-Architecture E2E Quality (CLIP-I2I vs BF16 FA2) across 3 Generative Families
+    w_s = nonwan["wan21_13b_complete"]["summary"]
+    c_s = nonwan["cogvideox_2b_d64"]["summary"]
+    f_s = nonwan["flux_mmdit_12b"]["2048x2048"]["summary"]
+
+    archs = ["Wan2.1-1.3B\n(d=128, 25K)", "CogVideoX-2b\n(d=64, 17.8K)", "FLUX-12B MMDiT\n(d=128, 2048p)"]
+    x2 = np.arange(len(archs))
+    w = 0.20
+
+    vsqa_i2i = [w_s["open_vsqa_p64"]["clip_i2i_vs_fa2"], c_s["open_vsqa_p16"]["clip_i2i_vs_fa2"], f_s["open_vsqa_p16"]["clip_i2i_vs_fa2"]]
+    s3_i2i   = [w_s["sage3"]["clip_i2i_vs_fa2"],         c_s["sage3"]["clip_i2i_vs_fa2"],         f_s["sage3"]["clip_i2i_vs_fa2"]]
+    s2_i2i   = [w_s["sage2"]["clip_i2i_vs_fa2"],         c_s["sage2"]["clip_i2i_vs_fa2"],         f_s["sage2"]["clip_i2i_vs_fa2"]]
+    hyb_i2i  = [w_s["hybrid_s2_s3"]["clip_i2i_vs_fa2"],  np.nan,                                  np.nan]
+
+    b1 = ax2.bar(x2 - 1.0 * w, vsqa_i2i, w, color=C_VSQA, edgecolor="#222", lw=0.4, label="Open-VSQA (100% FP4)")
+    b2 = ax2.bar(x2 + 0.0 * w, s3_i2i,   w, color=C_SAGE3, edgecolor="#222", lw=0.4, label="SageAttention3 (100% FP4)")
+    b3 = ax2.bar(x2 + 1.0 * w, s2_i2i,   w, color=C_TRITON, edgecolor="#222", lw=0.4, label="SageAttention2++ (INT8/FP8)")
+    ax2.plot([x2[0]], [hyb_i2i[0]], marker="D", color=C_JET, ms=6.0, markeredgecolor="#111", linestyle="None",
+             label="Hybrid Sage2++/Sage3 (Wan2.1: 91.1)", zorder=5)
+
+    for bars in (b1, b2, b3):
+        for r in bars:
+            h = r.get_height()
+            ax2.text(r.get_x() + r.get_width() / 2, h + 0.35, f"{h:.1f}", ha="center", va="bottom", fontsize=5.9, fontweight="bold")
+
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(archs, fontsize=7.0)
+    ax2.set_ylabel("CLIP-L/14 I2I Fidelity vs. BF16 FA2 (%)")
+    ax2.set_title("(b) Zero-Shot E2E Transfer Across 3 DiT Families")
+    ax2.set_ylim(74.0, 103.5)
+    ax2.legend(loc="lower right", frameon=True, framealpha=0.95, edgecolor="#cccccc", fontsize=5.8)
+
+    save_fig(fig, "fig6_sharpness_recovery_and_nonwan")
+
+
 def main():
     scaling = load_json("track_b_fp8_and_scaling.json")
     pareto = load_json("track_b_pareto_vbench.json")
     sage3 = load_json("track_b_sage3_vs_vsqa.json")
     wan13b = load_json("track_b_wan13b_cross_arch_e2e.json")
     rtx5090 = load_json("track_b_rtx5090_fp8_results.json")
+    llm_data = load_json("track_b_tier1_llm_128k.json")
+    tier2 = load_json("track_b_tier2_sharpness_vbench.json")
+    nonwan = load_json("track_b_tier1_nonwan_e2e.json")
 
     make_fig1(scaling, sage3, rtx5090)
     make_fig2(pareto)
     make_fig3(scaling, sage3, wan13b, rtx5090)
     make_fig4(sage3, rtx5090)
-    print("All 4 Track B publication figures generated successfully!")
+    make_fig5(llm_data)
+    make_fig6(tier2, nonwan)
+    print("All 6 Track B + Tier 1/2 publication figures generated successfully!")
 
 
 if __name__ == "__main__":

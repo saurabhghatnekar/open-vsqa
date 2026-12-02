@@ -1,0 +1,91 @@
+{
+  "causal_unit": {
+    "gaussian": {
+      "vsqa_dual_smooth": {
+        "cos": 0.985281,
+        "rel_l2": 0.17455
+      },
+      "vsqa_smooth_k_only": {
+        "cos": 0.985237,
+        "rel_l2": 0.17453
+      },
+      "vsqa_no_smooth": {
+        "cos": 0.985284,
+        "rel_l2": 0.17442
+      },
+      "sage3_pbm_true": {
+        "cos": 0.736646,
+        "rel_l2": 0.71793
+      },
+      "sage3_pbm_false": {
+        "cos": 0.735526,
+        "rel_l2": 0.71921
+      }
+    },
+    "dc_outlier": {
+      "vsqa_dual_smooth": {
+        "cos": 0.999995,
+        "rel_l2": 0.00308
+      },
+      "vsqa_smooth_k_only": {
+        "cos": 0.99944,
+        "rel_l2": 0.0405
+      },
+      "vsqa_no_smooth": {
+        "cos": 0.999207,
+        "rel_l2": 0.0403
+      },
+      "sage3_pbm_true": {
+        "cos": 0.971597,
+        "rel_l2": 0.26722
+      },
+      "sage3_pbm_false": {
+        "cos": 0.971315,
+        "rel_l2": 0.26789
+      }
+    }
+  },
+  "qwen25_ablation": {
+    "fa2": {
+      "wt2_ppl_4k": 5.7642,
+      "niah_8k_hit": true,
+      "niah_8k_ans": "849271."
+    },
+    "vsqa_no_smooth": {
+      "wt2_ppl_4k": 2725.5361,
+      "niah_8k_hit": false,
+      "niah_8k_ans": "numbers8t tides rise and"
+    },
+    "vsqa_smooth_k_only": {
+      "wt2_ppl_4k": 5.8328,
+      "niah_8k_hit": true,
+      "niah_8k_ans": "849271."
+    },
+    "vsqa_smooth_v_only": {
+      "wt2_ppl_4k": 2226.6317,
+      "niah_8k_hit": false,
+      "niah_8k_ans": "number8. 8427."
+    },
+    "vsqa_dual_p16": {
+      "wt2_ppl_4k": 5.8215,
+      "niah_8k_hit": true,
+      "niah_8k_ans": "849271."
+    },
+    "vsqa_anchor_L0_L27": {
+      "wt2_ppl_4k": 6.0036,
+      "niah_8k_hit": true,
+      "niah_8k_ans": "849271."
+    },
+    "sage3_pbm_true": {
+      "wt2_ppl_4k": 125.8913,
+      "niah_8k_hit": false,
+      "niah_8k_ans": "849101."
+    },
+    "sage3_pbm_false": {
+      "wt2_ppl_4k": 130.2691,
+      "niah_8k_hit": false,
+      "niah_8k_ans": "8491.  The ocean"
+    }
+  },
+  "sage3_wrapper_src": "def sageattn3_blackwell(q, k, v, attn_mask = None, is_causal = False, per_block_mean = True, **kwargs):\n    if q.size(-1) >= 256:\n        print(f\"Unsupported Headdim {q.size(-1)}\")\n        return sdpa(q, k, v, is_causal = is_causal)\n    QL = q.size(2)\n    KL = k.size(2)\n    is_bf16 = q.dtype == torch.bfloat16\n    q, k, v, delta_s = preprocess_qkv(q, k, v, per_block_mean)\n    qlist_from_cuda = scale_and_quant_fp4(q)\n    klist_from_cuda = scale_and_quant_fp4_permute(k)\n    vlist_from_cuda = scale_and_quant_fp4_transpose(v)\n    o_fp4 = blockscaled_fp4_attn(\n    qlist_from_cuda,\n    klist_from_cuda, \n    vlist_from_cuda,\n    delta_s,\n    KL,\n    is_causal,\n    per_block_mean,\n    is_bf16\n    )[0][:, :, :QL, :].contiguous()\n    return o_fp4\n"
+}

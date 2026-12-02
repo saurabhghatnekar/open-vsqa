@@ -1,0 +1,571 @@
+{
+  "hardware": {
+    "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "sm_count": 188,
+    "vram_gb": 95.0,
+    "torch": "2.11.0+cu128",
+    "cuda": "12.8"
+  },
+  "unit_tests": [
+    {
+      "test": "d128_bidir_mha_aligned",
+      "Hq": 8,
+      "Hkv": 8,
+      "Nq": 1024,
+      "Nk": 1024,
+      "D": 128,
+      "causal": false,
+      "dc": false,
+      "cos_vs_fp32": 0.981952,
+      "rel_l2": 0.19142
+    },
+    {
+      "test": "d128_causal_mha_aligned",
+      "Hq": 8,
+      "Hkv": 8,
+      "Nq": 1024,
+      "Nk": 1024,
+      "D": 128,
+      "causal": true,
+      "dc": false,
+      "cos_vs_fp32": 0.985281,
+      "rel_l2": 0.17455
+    },
+    {
+      "test": "d128_causal_gqa7_unalign",
+      "Hq": 28,
+      "Hkv": 4,
+      "Nq": 1000,
+      "Nk": 1000,
+      "D": 128,
+      "causal": true,
+      "dc": true,
+      "cos_vs_fp32": 0.999995,
+      "rel_l2": 0.00301
+    },
+    {
+      "test": "d128_causal_chunk_prefill",
+      "Hq": 16,
+      "Hkv": 4,
+      "Nq": 300,
+      "Nk": 1000,
+      "D": 128,
+      "causal": true,
+      "dc": true,
+      "cos_vs_fp32": 0.999998,
+      "rel_l2": 0.00209
+    },
+    {
+      "test": "d64_bidir_mha_aligned",
+      "Hq": 12,
+      "Hkv": 12,
+      "Nq": 1024,
+      "Nk": 1024,
+      "D": 64,
+      "causal": false,
+      "dc": false,
+      "cos_vs_fp32": 0.981532,
+      "rel_l2": 0.19406
+    },
+    {
+      "test": "d64_causal_mha_unalign",
+      "Hq": 12,
+      "Hkv": 12,
+      "Nq": 1000,
+      "Nk": 1000,
+      "D": 64,
+      "causal": true,
+      "dc": true,
+      "cos_vs_fp32": 0.999995,
+      "rel_l2": 0.00312
+    },
+    {
+      "test": "d64_bidir_gqa4_dc_outlier",
+      "Hq": 16,
+      "Hkv": 4,
+      "Nq": 1500,
+      "Nk": 1500,
+      "D": 64,
+      "causal": false,
+      "dc": true,
+      "cos_vs_fp32": 0.999998,
+      "rel_l2": 0.00191
+    }
+  ],
+  "llm_128k_microbench": [
+    {
+      "label": "Llama3-8B_8K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 8192,
+      "D": 128,
+      "causal": true,
+      "vsqa_kern_ms": 0.989,
+      "vsqa_kern_tflops": 555.8,
+      "vsqa_e2e_ms": 1.121,
+      "vsqa_e2e_tflops": 490.6,
+      "vsqa_extra_vram_gb": 0.089,
+      "fa2_ms": 1.959,
+      "fa2_tflops": 280.7,
+      "fa2_extra_vram_gb": 0.063,
+      "sage2_ms": 1.247,
+      "sage2_tflops": 441.0,
+      "sage2_extra_vram_gb": 0.125,
+      "sage3_ms": 1.414,
+      "sage3_tflops": 388.9,
+      "sage3_extra_vram_gb": 0.374,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 1.75,
+      "vsqa_e2e_vs_sage3": 1.26,
+      "vsqa_e2e_vs_sage2": 1.11
+    },
+    {
+      "label": "Llama3-8B_16K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 16384,
+      "D": 128,
+      "causal": true,
+      "vsqa_kern_ms": 3.483,
+      "vsqa_kern_tflops": 631.3,
+      "vsqa_e2e_ms": 3.709,
+      "vsqa_e2e_tflops": 593.0,
+      "vsqa_extra_vram_gb": 0.178,
+      "fa2_ms": 7.174,
+      "fa2_tflops": 306.5,
+      "fa2_extra_vram_gb": 0.033,
+      "sage2_ms": 4.234,
+      "sage2_tflops": 519.3,
+      "sage2_extra_vram_gb": 0.156,
+      "sage3_ms": 4.243,
+      "sage3_tflops": 518.3,
+      "sage3_extra_vram_gb": 0.764,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 1.93,
+      "vsqa_e2e_vs_sage3": 1.14,
+      "vsqa_e2e_vs_sage2": 1.14
+    },
+    {
+      "label": "Llama3-8B_32K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 32768,
+      "D": 128,
+      "causal": true,
+      "vsqa_kern_ms": 13.146,
+      "vsqa_kern_tflops": 669.1,
+      "vsqa_e2e_ms": 13.365,
+      "vsqa_e2e_tflops": 658.2,
+      "vsqa_extra_vram_gb": 0.355,
+      "fa2_ms": 25.904,
+      "fa2_tflops": 339.6,
+      "fa2_extra_vram_gb": 0.066,
+      "sage2_ms": 13.995,
+      "sage2_tflops": 628.5,
+      "sage2_extra_vram_gb": 0.313,
+      "sage3_ms": 13.759,
+      "sage3_tflops": 639.3,
+      "sage3_extra_vram_gb": 2.064,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 1.94,
+      "vsqa_e2e_vs_sage3": 1.03,
+      "vsqa_e2e_vs_sage2": 1.05
+    },
+    {
+      "label": "Llama3-8B_64K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 65536,
+      "D": 128,
+      "causal": true,
+      "vsqa_kern_ms": 46.444,
+      "vsqa_kern_tflops": 757.6,
+      "vsqa_e2e_ms": 48.823,
+      "vsqa_e2e_tflops": 720.7,
+      "vsqa_extra_vram_gb": 0.711,
+      "fa2_ms": 101.283,
+      "fa2_tflops": 347.4,
+      "fa2_extra_vram_gb": 0.133,
+      "sage2_ms": 55.571,
+      "sage2_tflops": 633.1,
+      "sage2_extra_vram_gb": 0.625,
+      "sage3_ms": 49.27,
+      "sage3_tflops": 714.1,
+      "sage3_extra_vram_gb": 7.129,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 2.07,
+      "vsqa_e2e_vs_sage3": 1.01,
+      "vsqa_e2e_vs_sage2": 1.14
+    },
+    {
+      "label": "Llama3-8B_128K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 131072,
+      "D": 128,
+      "causal": true,
+      "vsqa_kern_ms": 183.083,
+      "vsqa_kern_tflops": 768.7,
+      "vsqa_e2e_ms": 184.55,
+      "vsqa_e2e_tflops": 762.6,
+      "vsqa_extra_vram_gb": 1.422,
+      "fa2_ms": 406.671,
+      "fa2_tflops": 346.1,
+      "fa2_extra_vram_gb": 0.266,
+      "sage2_ms": 218.208,
+      "sage2_tflops": 645.0,
+      "sage2_extra_vram_gb": 1.251,
+      "sage3_ms": 189.724,
+      "sage3_tflops": 741.8,
+      "sage3_extra_vram_gb": 26.258,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 2.2,
+      "vsqa_e2e_vs_sage3": 1.03,
+      "vsqa_e2e_vs_sage2": 1.18
+    },
+    {
+      "label": "Qwen2.5-7B_64K_causal",
+      "Hq": 28,
+      "Hkv": 4,
+      "N": 65536,
+      "D": 128,
+      "causal": true,
+      "vsqa_kern_ms": 40.678,
+      "vsqa_kern_tflops": 756.8,
+      "vsqa_e2e_ms": 41.256,
+      "vsqa_e2e_tflops": 746.2,
+      "vsqa_extra_vram_gb": 0.596,
+      "fa2_ms": 89.016,
+      "fa2_tflops": 345.8,
+      "fa2_extra_vram_gb": -1.056,
+      "sage2_ms": 48.743,
+      "sage2_tflops": 631.6,
+      "sage2_extra_vram_gb": -0.719,
+      "sage3_ms": 42.481,
+      "sage3_tflops": 724.7,
+      "sage3_extra_vram_gb": 5.066,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 2.16,
+      "vsqa_e2e_vs_sage3": 1.03,
+      "vsqa_e2e_vs_sage2": 1.18
+    },
+    {
+      "label": "Qwen2.5-7B_128K_causal",
+      "Hq": 28,
+      "Hkv": 4,
+      "N": 131072,
+      "D": 128,
+      "causal": true,
+      "vsqa_kern_ms": 160.258,
+      "vsqa_kern_tflops": 768.4,
+      "vsqa_e2e_ms": 161.368,
+      "vsqa_e2e_tflops": 763.1,
+      "vsqa_extra_vram_gb": 1.191,
+      "fa2_ms": 357.47,
+      "fa2_tflops": 344.5,
+      "fa2_extra_vram_gb": 0.326,
+      "sage2_ms": 191.261,
+      "sage2_tflops": 643.9,
+      "sage2_extra_vram_gb": 1.0,
+      "sage3_ms": null,
+      "sage3_tflops": null,
+      "sage3_extra_vram_gb": null,
+      "sage3_err": "CUTLASS TMA descriptor init failed (XID 13 hardware trap on O(N^2) delta_s)",
+      "vsqa_e2e_vs_fa2": 2.22,
+      "vsqa_e2e_vs_sage3": null,
+      "vsqa_e2e_vs_sage2": 1.19
+    },
+    {
+      "label": "CogVideoX_d64_bidir",
+      "Hq": 30,
+      "Hkv": 30,
+      "N": 17550,
+      "D": 64,
+      "causal": false,
+      "vsqa_kern_ms": 5.93,
+      "vsqa_kern_tflops": 398.9,
+      "vsqa_e2e_ms": 6.121,
+      "vsqa_e2e_tflops": 386.5,
+      "vsqa_extra_vram_gb": 0.116,
+      "fa2_ms": 7.01,
+      "fa2_tflops": 337.4,
+      "fa2_extra_vram_gb": -1.06,
+      "sage2_ms": 4.437,
+      "sage2_tflops": 533.2,
+      "sage2_extra_vram_gb": -0.905,
+      "sage3_ms": 5.605,
+      "sage3_tflops": 422.0,
+      "sage3_extra_vram_gb": -0.484,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 1.15,
+      "vsqa_e2e_vs_sage3": 0.92,
+      "vsqa_e2e_vs_sage2": 0.72
+    },
+    {
+      "label": "d64_64K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 65536,
+      "D": 64,
+      "causal": true,
+      "vsqa_kern_ms": 38.559,
+      "vsqa_kern_tflops": 456.2,
+      "vsqa_e2e_ms": 40.897,
+      "vsqa_e2e_tflops": 430.2,
+      "vsqa_extra_vram_gb": 0.355,
+      "fa2_ms": 47.987,
+      "fa2_tflops": 366.6,
+      "fa2_extra_vram_gb": 0.07,
+      "sage2_ms": 29.903,
+      "sage2_tflops": 588.3,
+      "sage2_extra_vram_gb": 0.312,
+      "sage3_ms": 39.272,
+      "sage3_tflops": 448.0,
+      "sage3_extra_vram_gb": 6.564,
+      "sage3_err": null,
+      "vsqa_e2e_vs_fa2": 1.17,
+      "vsqa_e2e_vs_sage3": 0.96,
+      "vsqa_e2e_vs_sage2": 0.73
+    }
+  ],
+  "qwen25_7b_ppl": {
+    "corpus": "wikitext-2-test",
+    "seq_4096": {
+      "fa2": {
+        "ppl": 5.9721,
+        "loss": 1.78711,
+        "prefill_s": 0.199,
+        "peak_vram_gb": 20.53,
+        "dispatched_layers": 0
+      },
+      "open_vsqa_p16": {
+        "ppl": 6.5728,
+        "loss": 1.88293,
+        "prefill_s": 0.197,
+        "peak_vram_gb": 20.53,
+        "dispatched_layers": 28
+      },
+      "open_vsqa_p64": {
+        "ppl": 6.4724,
+        "loss": 1.86754,
+        "prefill_s": 0.193,
+        "peak_vram_gb": 20.53,
+        "dispatched_layers": 28
+      },
+      "sage2": {
+        "ppl": 5.9962,
+        "loss": 1.79112,
+        "prefill_s": 0.191,
+        "peak_vram_gb": 20.53,
+        "dispatched_layers": 28
+      },
+      "sage3": {
+        "ppl": 140.9276,
+        "loss": 4.94825,
+        "prefill_s": 0.198,
+        "peak_vram_gb": 20.53,
+        "dispatched_layers": 28
+      }
+    },
+    "seq_8192": {
+      "fa2": {
+        "ppl": 6.4928,
+        "loss": 1.8707,
+        "prefill_s": 0.413,
+        "peak_vram_gb": 26.33,
+        "dispatched_layers": 0
+      },
+      "open_vsqa_p16": {
+        "ppl": 7.0845,
+        "loss": 1.95792,
+        "prefill_s": 0.398,
+        "peak_vram_gb": 26.33,
+        "dispatched_layers": 28
+      },
+      "open_vsqa_p64": {
+        "ppl": 7.1581,
+        "loss": 1.96825,
+        "prefill_s": 0.395,
+        "peak_vram_gb": 26.33,
+        "dispatched_layers": 28
+      },
+      "sage2": {
+        "ppl": 6.4937,
+        "loss": 1.87083,
+        "prefill_s": 0.395,
+        "peak_vram_gb": 26.33,
+        "dispatched_layers": 28
+      },
+      "sage3": {
+        "ppl": 260.3398,
+        "loss": 5.56199,
+        "prefill_s": 0.404,
+        "peak_vram_gb": 26.33,
+        "dispatched_layers": 28
+      }
+    }
+  },
+  "qwen25_7b_niah": {
+    "ctx_8192": {
+      "actual_tokens": 8191,
+      "passkey": "849271",
+      "backends": {
+        "fa2": {
+          "hit": true,
+          "answer": "849271.Human:",
+          "prefill_s": 0.4,
+          "peak_vram_gb": 16.26,
+          "dispatched_layers": 0
+        },
+        "open_vsqa_p16": {
+          "hit": true,
+          "answer": "849271\nYou are an",
+          "prefill_s": 0.376,
+          "peak_vram_gb": 16.55,
+          "dispatched_layers": 28
+        },
+        "open_vsqa_p64": {
+          "hit": true,
+          "answer": "849271.Human:",
+          "prefill_s": 0.373,
+          "peak_vram_gb": 16.55,
+          "dispatched_layers": 28
+        },
+        "sage2": {
+          "hit": true,
+          "answer": "849271.Human:",
+          "prefill_s": 0.375,
+          "peak_vram_gb": 16.55,
+          "dispatched_layers": 28
+        },
+        "sage3": {
+          "hit": false,
+          "answer": "The ocean tides rise and fall steadily a",
+          "prefill_s": 0.392,
+          "peak_vram_gb": 16.55,
+          "dispatched_layers": 28
+        }
+      }
+    },
+    "ctx_32768": {
+      "actual_tokens": 32767,
+      "passkey": "391645",
+      "backends": {
+        "fa2": {
+          "hit": true,
+          "answer": "391645.\nYou are an",
+          "prefill_s": 2.065,
+          "peak_vram_gb": 21.13,
+          "dispatched_layers": 0
+        },
+        "open_vsqa_p16": {
+          "hit": true,
+          "answer": "391645\nExplain how",
+          "prefill_s": 1.746,
+          "peak_vram_gb": 22.45,
+          "dispatched_layers": 28
+        },
+        "open_vsqa_p64": {
+          "hit": true,
+          "answer": "391645.\nYou are an",
+          "prefill_s": 1.732,
+          "peak_vram_gb": 22.45,
+          "dispatched_layers": 28
+        },
+        "sage2": {
+          "hit": true,
+          "answer": "391645.\nYou are an",
+          "prefill_s": 1.78,
+          "peak_vram_gb": 22.45,
+          "dispatched_layers": 28
+        },
+        "sage3": {
+          "hit": false,
+          "answer": "0. 0. 1. The ocean",
+          "prefill_s": 1.816,
+          "peak_vram_gb": 22.45,
+          "dispatched_layers": 28
+        }
+      }
+    },
+    "ctx_65536": {
+      "actual_tokens": 65535,
+      "passkey": "720518",
+      "backends": {
+        "fa2": {
+          "hit": true,
+          "answer": "720518\nYou are an",
+          "prefill_s": 5.396,
+          "peak_vram_gb": 28.56,
+          "dispatched_layers": 0
+        },
+        "open_vsqa_p16": {
+          "hit": true,
+          "answer": "720518.Human:",
+          "prefill_s": 4.067,
+          "peak_vram_gb": 30.31,
+          "dispatched_layers": 28
+        },
+        "open_vsqa_p64": {
+          "hit": true,
+          "answer": "720518\nYou are an",
+          "prefill_s": 4.016,
+          "peak_vram_gb": 30.31,
+          "dispatched_layers": 28
+        },
+        "sage2": {
+          "hit": true,
+          "answer": "720518\nYou are an",
+          "prefill_s": 4.213,
+          "peak_vram_gb": 30.31,
+          "dispatched_layers": 28
+        },
+        "sage3": {
+          "hit": false,
+          "answer": "The ocean tides rise and fall steadily a",
+          "prefill_s": 4.189,
+          "peak_vram_gb": 30.81,
+          "dispatched_layers": 28
+        }
+      }
+    },
+    "ctx_128000": {
+      "actual_tokens": 127999,
+      "passkey": "583904",
+      "backends": {
+        "fa2": {
+          "hit": true,
+          "answer": "583904\nYou are an",
+          "prefill_s": 15.254,
+          "peak_vram_gb": 41.95,
+          "dispatched_layers": 0
+        },
+        "open_vsqa_p16": {
+          "hit": true,
+          "answer": "583904. 58",
+          "prefill_s": 10.138,
+          "peak_vram_gb": 45.29,
+          "dispatched_layers": 28
+        },
+        "open_vsqa_p64": {
+          "hit": true,
+          "answer": "583904. \n\nThe ocean",
+          "prefill_s": 9.938,
+          "peak_vram_gb": 45.29,
+          "dispatched_layers": 28
+        },
+        "sage2": {
+          "hit": true,
+          "answer": "583904\nYou are an",
+          "prefill_s": 10.669,
+          "peak_vram_gb": 45.29,
+          "dispatched_layers": 28
+        },
+        "sage3": {
+          "hit": false,
+          "error": "CUTLASS TMA descriptor init failed (XID 13 hardware trap on H=28, N=128K O(N^2) delta_s)"
+        }
+      }
+    }
+  }
+}
