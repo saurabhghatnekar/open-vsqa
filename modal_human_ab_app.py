@@ -93,32 +93,51 @@ HTML_PAGE = """<!DOCTYPE html>
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
   @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
   .vid-card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px; text-align: center;
+    background: var(--card); border: 2px solid var(--border); border-radius: 12px;
+    padding: 10px; text-align: center; cursor: pointer;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease, transform 0.12s ease;
+    user-select: none; -webkit-tap-highlight-color: transparent;
   }
-  .vid-card h2 { margin: 0 0 8px 0; font-size: 13px; color: var(--muted); letter-spacing: 0.06em; }
-  video { width: 100%; border-radius: 6px; background: #000; display: block; aspect-ratio: 2/1; object-fit: contain; }
+  .vid-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .vid-card.selected {
+    border-color: var(--good);
+    background: rgba(34, 197, 94, 0.09);
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25);
+  }
+  .vid-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin: 0 2px 8px 2px;
+  }
+  .vid-card h2 { margin: 0; font-size: 13px; color: var(--muted); letter-spacing: 0.06em; }
+  .pick-pill {
+    font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: #0f1420;
+    transition: all 0.14s ease;
+  }
+  .vid-card.selected .pick-pill {
+    background: var(--good); border-color: var(--good); color: #052e16;
+  }
+  video { width: 100%; border-radius: 8px; background: #000; display: block; aspect-ratio: 2/1; object-fit: contain; pointer-events: none; }
+  .action-bar {
+    display: flex; gap: 12px; justify-content: center; align-items: center;
+    margin: 14px 0 12px; flex-wrap: wrap;
+  }
   .controls {
     display: flex; gap: 8px; justify-content: center; align-items: center;
-    margin-bottom: 14px; flex-wrap: wrap;
+    margin-bottom: 8px; flex-wrap: wrap;
   }
   button {
     background: var(--card); color: var(--text); border: 1px solid var(--border);
     border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 500;
     cursor: pointer; transition: all 0.12s ease;
   }
-  button:hover:not(:disabled) { border-color: var(--accent); background: #1e2638; }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.subtle { padding: 7px 12px; font-size: 12.5px; color: var(--muted); }
+  button:hover:not(:disabled) { border-color: var(--accent); background: #1e2638; color: var(--text); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button.vote-btn { min-width: 175px; padding: 13px 18px; font-size: 15px; }
-  button.vote-btn.selected { border-color: var(--good); background: rgba(34, 197, 94, 0.18); color: #bbf7d0; }
+  button.tie-btn { min-width: 190px; padding: 13px 20px; font-size: 15px; border-width: 2px; }
   button.tie-btn.selected { border-color: var(--tie); background: rgba(234, 179, 8, 0.18); color: #fef08a; }
-  .vote-panel {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 16px; text-align: center;
-  }
-  .vote-row { display: flex; gap: 10px; justify-content: center; margin: 10px 0 14px; flex-wrap: wrap; }
-  .sub-label { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .sub-label { font-size: 12px; color: var(--muted); margin-top: 6px; text-align: center; }
   .kbd { background: #0b0d12; border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 11px; color: var(--muted); margin-left: 6px; }
   .login-card { max-width: 500px; margin: 55px auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 28px; }
   input[type=text] { width: 100%; padding: 11px 13px; border-radius: 8px; border: 1px solid var(--border); background: #0c0f16; color: var(--text); font-size: 15px; margin: 10px 0 16px; }
@@ -133,8 +152,8 @@ HTML_PAGE = """<!DOCTYPE html>
       Thanks for helping out! You'll watch <b id="introCount">10</b> short 4-second AI video pairs side-by-side from the same prompt. Left/Right order is randomized and blinded.
     </p>
     <ul style="color:var(--muted); font-size:13.5px; line-height:1.6; padding-left:18px; margin:10px 0 18px;">
-      <li>Just pick which clip looks better overall (or <b>Tie</b> if they look equally good).</li>
-      <li>Takes <b>~60–90 seconds</b> total — every click saves automatically.</li>
+      <li>Just <b>click the video</b> that looks better overall (or hit <b>Tie</b> if they look equal).</li>
+      <li>Takes <b>~45–60 seconds</b> total — every vote saves automatically.</li>
       <li>Enter your name or initials below so each person gets a fresh set of clips.</li>
     </ul>
     <label style="font-size:13px; color:var(--muted);">Your Name or Initials</label>
@@ -157,43 +176,38 @@ HTML_PAGE = """<!DOCTYPE html>
       <div class="prompt-text" id="promptText"></div>
     </div>
 
+    <div class="sub-label" style="margin:0 0 10px; font-size:13px;">
+      Click the better video directly — or choose <b>Tie</b> below
+    </div>
+
     <div class="grid">
-      <div class="vid-card">
-        <h2>VIDEO A (LEFT)</h2>
+      <div id="cardA" class="vid-card" onclick="pickOverall('A')" ondblclick="pickAndNext('A')">
+        <div class="vid-head">
+          <h2>VIDEO A <span class="kbd">A</span></h2>
+          <span id="pillA" class="pick-pill">Click to pick</span>
+        </div>
         <video id="vidA" loop muted playsinline autoplay preload="auto"></video>
       </div>
-      <div class="vid-card">
-        <h2>VIDEO B (RIGHT)</h2>
+      <div id="cardB" class="vid-card" onclick="pickOverall('B')" ondblclick="pickAndNext('B')">
+        <div class="vid-head">
+          <h2>VIDEO B <span class="kbd">B</span></h2>
+          <span id="pillB" class="pick-pill">Click to pick</span>
+        </div>
         <video id="vidB" loop muted playsinline autoplay preload="auto"></video>
       </div>
     </div>
 
+    <div class="action-bar">
+      <button id="ovT" class="tie-btn" onclick="pickOverall('tie')">Tie / Look Equal <span class="kbd">T</span></button>
+      <button id="submitBtn" class="primary" style="min-width:200px; padding:13px 24px; font-size:15px;" onclick="submitVote()" disabled>Save &amp; Next <span class="kbd">Enter</span></button>
+    </div>
+
     <div class="controls">
-      <button onclick="togglePlay()">Play / Pause <span class="kbd">Space</span></button>
-      <button onclick="restartBoth()">Sync Restart <span class="kbd">R</span></button>
-      <button id="speedBtn" onclick="toggleSpeed()">Speed: 1.0x</button>
+      <button class="subtle" onclick="togglePlay()">Play / Pause <span class="kbd">Space</span></button>
+      <button class="subtle" onclick="restartBoth()">Sync Restart <span class="kbd">R</span></button>
+      <button class="subtle" id="speedBtn" onclick="toggleSpeed()">Speed: 1.0x</button>
     </div>
-
-    <div class="vote-panel">
-      <div class="prompt-label">1. Which video looks better overall? (Required)</div>
-      <div class="vote-row">
-        <button id="ovA" class="vote-btn" onclick="pickOverall('A')">Prefer Video A <span class="kbd">A</span></button>
-        <button id="ovT" class="vote-btn tie-btn" onclick="pickOverall('tie')">Tie / Can't Tell <span class="kbd">T</span></button>
-        <button id="ovB" class="vote-btn" onclick="pickOverall('B')">Prefer Video B <span class="kbd">B</span></button>
-      </div>
-
-      <div class="prompt-label">2. Sharper fine detail? (Optional — skip if unsure)</div>
-      <div class="vote-row" style="margin:6px 0 12px;">
-        <button id="shA" style="padding:7px 13px; font-size:13px;" onclick="pickSharp('A')">A Sharper <span class="kbd">1</span></button>
-        <button id="shT" style="padding:7px 13px; font-size:13px;" onclick="pickSharp('tie')">Equal <span class="kbd">2</span></button>
-        <button id="shB" style="padding:7px 13px; font-size:13px;" onclick="pickSharp('B')">B Sharper <span class="kbd">3</span></button>
-      </div>
-
-      <div style="margin-top:8px;">
-        <button id="submitBtn" class="primary" style="min-width:210px; padding:12px 20px;" onclick="submitVote()" disabled>Save & Next <span class="kbd">Enter</span></button>
-      </div>
-      <div class="sub-label">Double-blind: method identities are hidden and left/right order is randomized per pair.</div>
-    </div>
+    <div class="sub-label">Double-blind: method identities are hidden and left/right order is randomized per pair.</div>
   </div>
 
   <div id="doneView" class="login-card hidden" style="max-width:520px; text-align:center;">
@@ -221,7 +235,6 @@ let remainingTotal = 0;
 let idx = 0;
 let sessionVoted = 0;
 let overallChoice = null;
-let sharpChoice = null;
 let slowMode = false;
 let pairStartMs = 0;
 let submitting = false;
@@ -318,7 +331,6 @@ function loadPair() {
   }
   const p = queue[idx];
   overallChoice = null;
-  sharpChoice = null;
   submitting = false;
   pairStartMs = performance.now();
   updateSelectionUI();
@@ -345,17 +357,18 @@ function loadPair() {
 }
 
 function updateSelectionUI() {
-  for (const [id, v] of [["ovA","A"],["ovT","tie"],["ovB","B"]]) {
-    document.getElementById(id).classList.toggle("selected", overallChoice === v);
-  }
-  for (const [id, v] of [["shA","A"],["shT","tie"],["shB","B"]]) {
-    document.getElementById(id).classList.toggle("selected", sharpChoice === v);
-  }
+  const isA = overallChoice === "A";
+  const isB = overallChoice === "B";
+  document.getElementById("cardA").classList.toggle("selected", isA);
+  document.getElementById("cardB").classList.toggle("selected", isB);
+  document.getElementById("pillA").textContent = isA ? "✓ Selected" : "Click to pick";
+  document.getElementById("pillB").textContent = isB ? "✓ Selected" : "Click to pick";
+  document.getElementById("ovT").classList.toggle("selected", overallChoice === "tie");
   document.getElementById("submitBtn").disabled = !overallChoice || submitting;
 }
 
 function pickOverall(c) { overallChoice = c; updateSelectionUI(); }
-function pickSharp(c) { sharpChoice = c; updateSelectionUI(); }
+function pickAndNext(c) { overallChoice = c; updateSelectionUI(); submitVote(); }
 
 function togglePlay() {
   const vA = document.getElementById("vidA"), vB = document.getElementById("vidB");
@@ -385,7 +398,7 @@ async function submitVote() {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         rater, pair_id: p.pair_id, overall: overallChoice,
-        sharpness: sharpChoice, elapsed_s: Math.round(elapsed_s * 100) / 100
+        sharpness: null, elapsed_s: Math.round(elapsed_s * 100) / 100
       }),
     });
     if (!res.ok) throw new Error("Save failed");
@@ -405,12 +418,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   const k = e.key.toLowerCase();
-  if (k === "a") pickOverall("A");
+  if (k === "a" || e.key === "ArrowLeft") pickOverall("A");
   else if (k === "t") pickOverall("tie");
-  else if (k === "b") pickOverall("B");
-  else if (k === "1") pickSharp("A");
-  else if (k === "2") pickSharp("tie");
-  else if (k === "3") pickSharp("B");
+  else if (k === "b" || e.key === "ArrowRight") pickOverall("B");
   else if (k === " ") { e.preventDefault(); togglePlay(); }
   else if (k === "r") restartBoth();
   else if (k === "enter" && overallChoice) submitVote();
