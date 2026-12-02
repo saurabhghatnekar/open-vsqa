@@ -106,7 +106,7 @@ def compile_extensions(repo_root: Path, build_root: str):
         mod = load(
             name=name,
             sources=[cu_dst],
-            extra_cuda_cflags=["-O3", "-arch=sm_120a", "--use_fast_math"],
+            extra_cuda_cflags=["-O3", "-gencode=arch=compute_120a,code=sm_120a", "--use_fast_math"],
             build_directory=bdir,
             verbose=False,
         )

@@ -174,6 +174,14 @@ Our v1 stage profiler (`profile_720p_3step` across 120 layers) immediately expos
     - **720p 4-step (`Open-VSQA v7`):** **`10.530 s` DiT** · **`10.961 s` DiT+TAEHV** · **`11.334 s` real CPU-text E2E** — beats JetDiffusion's **3-step** `11.64 s` on the **same physical RTX 5090** while running 33% more denoising steps!
     - **480p 4-step (`61` frames, `3.81 s` clip):** **`2.896 s` DiT** · **`3.033 s` DiT+TAEHV (`1.26× RT`)** · **`3.284 s` real CPU-text E2E (`1.16× RT`, `18.58 fps`)** vs Triton BF16 SLA `6.059 s` (**`1.85×` E2E / `1.96×` DiT**).
     - **480p 3-step (`Open-VSQA v7`):** **`2.169 s` DiT** · **`2.308 s` DiT+TAEHV (`1.65× RT`)** · **`2.588 s` real CPU-text E2E (`1.47× RT`, `23.57 fps`)**.
+- **Software-Matched Physical RTX 5090 Cross-Validation (`PyTorch 2.15.0+cu132`, `CUDA 13.2.86`, `Triton 3.9.0`, Runpod `EUR-NO-1`, stock `575 W` FE spec, total spend `\$0.39`, pod deleted immediately after; JSON: [docs/rtx5090_pt215_bench_results.json](docs/rtx5090_pt215_bench_results.json)):**
+  - Required explicit `-gencode=arch=compute_120a,code=sm_120a` on `nvcc 13.2` (updated in `bench_rtx5090.py`).
+  - **VSQA v7 Microkernel (`nvcc 13.2`):** `v5` (`Per-64 P`) jumped `+6.8%` to **`13.793 ms/layer` (`875.8 TFLOPS`)** (`v0` `Per-16 P` = `14.816 ms/layer`, `815.3 TFLOPS`).
+  - **720p 3-step (breaks 8 s on a stock 575 W consumer RTX 5090!):** **`7.404 s` DiT** (`2.46–2.48 s/step`) · **`7.883 s` DiT+TAEHV (`1.48×` vs JetDiffusion `11.64 s`!)** · **`7.942 s` GPU-text-equiv E2E (`1.47×`)**, vs fair native Triton `3.9.0` BF16 SLA **`17.347 s` DiT / `17.805 s` DiT+TAEHV** (**`2.34×` DiT / `2.26×` DiT+TAEHV** — proving Triton `3.9` stays at `17.35 s` and the wider RTX 5090 speedup is real NVFP4 power/SM efficiency!).
+  - **120-layer stage breakdown (`7,404.0 ms`, ONLY `1.076×` vs 188-SM RTX PRO 6000's `6,884.0 ms` — beating the `1.106×` SM ratio!):** `sa_qkv=1,188.0 ms`, `sa_prep=281.7 ms` *(reproduced non-ECC GDDR7 win vs PRO 6000's `304.7 ms`!)*, `sa_vsqa=1,718.4 ms` (`1.041×`), `sa_out=598.2 ms`, `cross_attn=1,138.9 ms`, `ffn=2,478.8 ms`.
+  - **720p 4-step:** **`10.190 s` DiT** · **`10.652 s` DiT+TAEHV** · **`10.711 s` GPU-text-equiv** (`0.93 s` faster than JetDiffusion's 3-step!).
+  - **480p 4-step / 3-step:** **`2.777 s` DiT / `2.928 s` DiT+TAEHV (`1.30× RT`)** vs Triton BF16 `5.636 s` DiT (**`2.03×` DiT**) and **`2.066 s` DiT / `2.225 s` DiT+TAEHV (`1.71× RT`)**; Peak VRAM **`25.53 GB / 31.36 GB`**.
+  - **Advisor Paper Draft & PDF:** Added [docs/PAPER_DRAFT.md](docs/PAPER_DRAFT.md), [docs/open_vsqa_paper.tex](docs/open_vsqa_paper.tex), and compiled 7-page [docs/open_vsqa_paper.pdf](docs/open_vsqa_paper.pdf).
 
 
 
