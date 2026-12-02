@@ -20,6 +20,7 @@ import random
 import tarfile
 import threading
 import time
+import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -32,6 +33,7 @@ vol = modal.Volume.from_name("stream-renders-itself-cache", create_if_missing=Fa
 image = modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]")
 
 ADMIN_KEY = "openvsqa2026"
+DEFAULT_SESSION_SIZE = 10
 VOTES_PATH = Path("/cache/human_ab_votes.jsonl")
 BUNDLE_TAR = Path("/cache/human_ab_bundle.tar.gz")
 EXTRACT_DIR = Path("/tmp/human_ab_extracted/human_ab_pairs")
@@ -126,23 +128,23 @@ HTML_PAGE = """<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div id="loginView" class="login-card">
-    <h1 style="margin-bottom:10px; font-size:21px;">Blind Video Quality Study</h1>
+    <h1 style="margin-bottom:10px; font-size:21px;">Quick Video Quality Check (~1 min)</h1>
     <p style="color:var(--muted); font-size:14px; line-height:1.55;">
-      Thanks for helping evaluate our AI video generation research! You'll see pairs of short 4-second clips side-by-side generated from the same text prompt. Left/Right order is randomized and hidden.
+      Thanks for helping out! You'll watch <b id="introCount">10</b> short 4-second AI video pairs side-by-side from the same prompt. Left/Right order is randomized and blinded.
     </p>
     <ul style="color:var(--muted); font-size:13.5px; line-height:1.6; padding-left:18px; margin:10px 0 18px;">
-      <li>Just pick which video looks better overall (or <b>Tie</b> if they look equally good).</li>
-      <li>Takes ~5–10 minutes (even rating 20–30 pairs helps a ton — every click saves automatically!).</li>
-      <li>Enter your name/initials below so you can close and resume anytime.</li>
+      <li>Just pick which clip looks better overall (or <b>Tie</b> if they look equally good).</li>
+      <li>Takes <b>~60–90 seconds</b> total — every click saves automatically.</li>
+      <li>Enter your name or initials below so each person gets a fresh set of clips.</li>
     </ul>
     <label style="font-size:13px; color:var(--muted);">Your Name or Initials</label>
     <input id="raterInput" type="text" placeholder="e.g., Alex or rater_01" />
-    <button class="primary" style="width:100%; padding:13px;" onclick="startStudy()">Start Rating</button>
+    <button class="primary" style="width:100%; padding:13px;" onclick="startStudy()">Start 10-Pair Check</button>
   </div>
 
   <div id="studyView" class="hidden">
     <header>
-      <h1>Blind Video A/B Evaluation</h1>
+      <h1>Blind Video A/B Check</h1>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <span id="raterBadge" class="badge"></span>
         <span id="progressBadge" class="badge"></span>
@@ -180,63 +182,125 @@ HTML_PAGE = """<!DOCTYPE html>
         <button id="ovB" class="vote-btn" onclick="pickOverall('B')">Prefer Video B <span class="kbd">B</span></button>
       </div>
 
-      <div class="prompt-label">2. Which has sharper fine detail? (Optional)</div>
-      <div class="vote-row">
-        <button id="shA" onclick="pickSharp('A')">A Sharper <span class="kbd">1</span></button>
-        <button id="shT" onclick="pickSharp('tie')">Equal Sharpness <span class="kbd">2</span></button>
-        <button id="shB" onclick="pickSharp('B')">B Sharper <span class="kbd">3</span></button>
+      <div class="prompt-label">2. Sharper fine detail? (Optional — skip if unsure)</div>
+      <div class="vote-row" style="margin:6px 0 12px;">
+        <button id="shA" style="padding:7px 13px; font-size:13px;" onclick="pickSharp('A')">A Sharper <span class="kbd">1</span></button>
+        <button id="shT" style="padding:7px 13px; font-size:13px;" onclick="pickSharp('tie')">Equal <span class="kbd">2</span></button>
+        <button id="shB" style="padding:7px 13px; font-size:13px;" onclick="pickSharp('B')">B Sharper <span class="kbd">3</span></button>
       </div>
 
-      <div style="margin-top:10px;">
-        <button id="submitBtn" class="primary" onclick="submitVote()" disabled>Save & Next Pair <span class="kbd">Enter</span></button>
+      <div style="margin-top:8px;">
+        <button id="submitBtn" class="primary" style="min-width:210px; padding:12px 20px;" onclick="submitVote()" disabled>Save & Next <span class="kbd">Enter</span></button>
       </div>
-      <div class="sub-label">Double-blind protocol: method identities are hidden and left/right order is randomized per pair. Your progress is saved after every vote.</div>
+      <div class="sub-label">Double-blind: method identities are hidden and left/right order is randomized per pair.</div>
     </div>
   </div>
 
-  <div id="doneView" class="login-card hidden" style="max-width:560px; text-align:center;">
-    <h1 style="margin-bottom:10px;">Thank You! All 60 Pairs Complete</h1>
-    <p style="color:var(--muted); font-size:14.5px; line-height:1.6;">
-      All of your blinded ratings have been saved. Thank you for contributing to the Open-VSQA research evaluation!
+  <div id="doneView" class="login-card hidden" style="max-width:520px; text-align:center;">
+    <h1 id="doneTitle" style="margin-bottom:10px;">All Done — Thank You!</h1>
+    <p id="doneMsg" style="color:var(--muted); font-size:14.5px; line-height:1.6;">
+      Your ratings are saved. Thanks so much for spending a minute helping with our research!
     </p>
+    <div id="moreWrap" style="margin-top:20px;" class="hidden">
+      <button class="primary" style="padding:12px 22px;" onclick="rateMore()">Have another minute? Rate 10 more</button>
+      <div id="moreSub" class="sub-label" style="margin-top:8px;">Completely optional — you can close this tab now!</div>
+    </div>
   </div>
 </div>
 
 <script>
+const urlParams = new URLSearchParams(window.location.search);
+const parsedN = parseInt(urlParams.get("n") || "10", 10);
+const sessionLimit = Number.isFinite(parsedN) && parsedN > 0 ? Math.min(60, parsedN) : 10;
+
 let rater = "";
 let queue = [];
-let totalPairs = 60;
-let completedBase = 0;
+let totalAll = 60;
+let completedTotal = 0;
+let remainingTotal = 0;
 let idx = 0;
+let sessionVoted = 0;
 let overallChoice = null;
 let sharpChoice = null;
 let slowMode = false;
 let pairStartMs = 0;
 let submitting = false;
 
-// Restore last rater name if present
+// Update intro copy if ?n= is customized
+document.getElementById("introCount").textContent = String(sessionLimit);
+const startBtn = document.querySelector("#loginView button.primary");
+if (startBtn) startBtn.textContent = `Start ${sessionLimit}-Pair Check`;
+
+// Pre-fill rater from ?rater= or localStorage
+const urlRater = (urlParams.get("rater") || "").trim();
 const savedRater = localStorage.getItem("openvsqa_rater");
-if (savedRater) document.getElementById("raterInput").value = savedRater;
+if (urlRater) {
+  document.getElementById("raterInput").value = urlRater;
+} else if (savedRater) {
+  document.getElementById("raterInput").value = savedRater;
+}
+
+async function fetchBatch() {
+  const resp = await fetch(
+    "/api/queue?rater=" + encodeURIComponent(rater) + "&limit=" + encodeURIComponent(sessionLimit)
+  );
+  const data = await resp.json();
+  queue = data.remaining;
+  totalAll = data.total;
+  completedTotal = data.completed;
+  remainingTotal = data.remaining_total;
+  idx = 0;
+  sessionVoted = 0;
+}
 
 async function startStudy() {
   const val = document.getElementById("raterInput").value.trim();
   if (!val) { alert("Please enter your name or initials."); return; }
   rater = val;
   localStorage.setItem("openvsqa_rater", rater);
-  const resp = await fetch("/api/queue?rater=" + encodeURIComponent(rater));
-  const data = await resp.json();
-  queue = data.remaining;
-  totalPairs = data.total;
-  completedBase = data.completed;
+  await fetchBatch();
   document.getElementById("loginView").classList.add("hidden");
   document.getElementById("raterBadge").textContent = "Rater: " + rater;
   if (queue.length === 0) {
-    document.getElementById("doneView").classList.remove("hidden");
+    showDoneScreen(true);
     return;
   }
   document.getElementById("studyView").classList.remove("hidden");
-  idx = 0;
   loadPair();
+}
+
+async function rateMore() {
+  document.getElementById("doneView").classList.add("hidden");
+  await fetchBatch();
+  if (queue.length === 0) {
+    showDoneScreen(true);
+    return;
+  }
+  document.getElementById("studyView").classList.remove("hidden");
+  loadPair();
+}
+
+function showDoneScreen(allComplete) {
+  document.getElementById("studyView").classList.add("hidden");
+  document.getElementById("doneView").classList.remove("hidden");
+  const totalDoneNow = completedTotal + sessionVoted;
+  const leftAfter = Math.max(0, totalAll - totalDoneNow);
+  if (allComplete || leftAfter === 0) {
+    document.getElementById("doneTitle").textContent = `Legend! All ${totalAll} Pairs Complete`;
+    document.getElementById("doneMsg").textContent =
+      `You rated every single pair (${totalDoneNow}/${totalAll})! Huge thanks for helping with our research.`;
+    document.getElementById("moreWrap").classList.add("hidden");
+  } else {
+    document.getElementById("doneTitle").textContent = `All Done — Thank You!`;
+    document.getElementById("doneMsg").textContent =
+      `Your ${sessionVoted} ratings are saved (${totalDoneNow} total). Thanks so much for spending a minute helping with our research!`;
+    const nextBatch = Math.min(sessionLimit, leftAfter);
+    const moreBtn = document.querySelector("#moreWrap button.primary");
+    if (moreBtn) moreBtn.textContent = `Have another minute? Rate ${nextBatch} more`;
+    document.getElementById("moreSub").textContent =
+      `Completely optional (${leftAfter} fresh pairs still available) — feel free to close this tab now!`;
+    document.getElementById("moreWrap").classList.remove("hidden");
+  }
 }
 
 function prefetchNext() {
@@ -249,8 +313,7 @@ function prefetchNext() {
 
 function loadPair() {
   if (idx >= queue.length) {
-    document.getElementById("studyView").classList.add("hidden");
-    document.getElementById("doneView").classList.remove("hidden");
+    showDoneScreen(false);
     return;
   }
   const p = queue[idx];
@@ -260,11 +323,15 @@ function loadPair() {
   pairStartMs = performance.now();
   updateSelectionUI();
 
-  const doneNow = completedBase + idx;
-  document.getElementById("progressBadge").textContent = `Completed ${doneNow} / ${totalPairs}`;
-  document.getElementById("progressFill").style.width = `${Math.round(100 * doneNow / Math.max(1, totalPairs))}%`;
-  document.getElementById("catLabel").textContent = `Category: ${p.category.toUpperCase()}`;
+  const batchTotal = queue.length;
+  document.getElementById("progressBadge").textContent = `Pair ${idx + 1} of ${batchTotal}`;
+  document.getElementById("progressFill").style.width = `${Math.round(100 * idx / Math.max(1, batchTotal))}%`;
+  document.getElementById("catLabel").textContent = `Scene: ${p.category.toUpperCase()}`;
   document.getElementById("promptText").textContent = p.prompt;
+  document.getElementById("submitBtn").innerHTML =
+    idx + 1 === batchTotal
+      ? 'Save &amp; Finish <span class="kbd">Enter</span>'
+      : 'Save &amp; Next <span class="kbd">Enter</span>';
 
   const vA = document.getElementById("vidA");
   const vB = document.getElementById("vidB");
@@ -322,6 +389,7 @@ async function submitVote() {
       }),
     });
     if (!res.ok) throw new Error("Save failed");
+    sessionVoted += 1;
     idx += 1;
     loadPair();
   } catch (e) {
@@ -398,8 +466,9 @@ def web():
         return HTMLResponse(HTML_PAGE)
 
     @fapp.get("/api/queue")
-    def get_queue(rater: str = "anon"):
+    def get_queue(rater: str = "anon", limit: int = DEFAULT_SESSION_SIZE):
         rater_clean = rater.strip() or "anon"
+        batch_limit = max(1, min(len(manifest), int(limit)))
         rows = _read_votes()
         done = set()
         global_counts: Counter[str] = Counter()
@@ -408,8 +477,57 @@ def web():
             if rec.get("rater") == rater_clean:
                 done.add(rec.get("pair_id"))
 
-        # Strip ground truth so client is 100% double-blind!
-        rem = [
+        # Group remaining pairs by comparison so each 10-pair sprint covers both
+        # comparisons equally (5 + 5), prioritizing the least-rated pairs globally
+        # and avoiding repeating the same prompt twice in one session!
+        seed = zlib.crc32(f"{rater_clean}:{len(done)}".encode("utf-8")) & 0xFFFFFFFF
+        rng = random.Random(seed)
+        buckets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        all_rem_count = 0
+        for m in manifest:
+            if m["pair_id"] not in done:
+                buckets[m["comparison"]].append(m)
+                all_rem_count += 1
+
+        comp_keys = sorted(buckets.keys())
+        rng.shuffle(comp_keys)
+        for ck in comp_keys:
+            rng.shuffle(buckets[ck])
+            buckets[ck].sort(key=lambda item: global_counts[item["pair_id"]])
+
+        picked: List[Dict[str, Any]] = []
+        picked_ids = set()
+        used_prompts = set()
+
+        # Pass 1: round-robin across comparisons with unique prompts per batch
+        while len(picked) < batch_limit:
+            added_any = False
+            for ck in comp_keys:
+                if len(picked) >= batch_limit:
+                    break
+                for m in buckets[ck]:
+                    if m["pair_id"] in picked_ids or m["prompt_id"] in used_prompts:
+                        continue
+                    picked.append(m)
+                    picked_ids.add(m["pair_id"])
+                    used_prompts.add(m["prompt_id"])
+                    added_any = True
+                    break
+            if not added_any:
+                break
+
+        # Pass 2: if batch_limit > unique prompts left (e.g., ?n=60), fill remaining least-rated
+        if len(picked) < batch_limit:
+            leftovers = [
+                m for ck in comp_keys for m in buckets[ck] if m["pair_id"] not in picked_ids
+            ]
+            leftovers.sort(key=lambda item: global_counts[item["pair_id"]])
+            picked.extend(leftovers[: batch_limit - len(picked)])
+
+        rng.shuffle(picked)
+
+        # Strip ground truth & comparison identity so client is 100% double-blind!
+        blind_batch = [
             {
                 "pair_id": m["pair_id"],
                 "category": m["category"],
@@ -417,15 +535,15 @@ def web():
                 "file_A": m["file_A"],
                 "file_B": m["file_B"],
             }
-            for m in manifest
-            if m["pair_id"] not in done
+            for m in picked
         ]
-        # Prioritize least-rated pairs globally (with deterministic per-rater tiebreak)
-        # so even partial 20-30 pair sessions balance coverage across all 60 pairs!
-        rng = random.Random(hash(rater_clean) & 0xFFFFFFFF)
-        rng.shuffle(rem)
-        rem.sort(key=lambda item: global_counts[item["pair_id"]])
-        return {"total": len(manifest), "completed": len(done), "remaining": rem}
+        return {
+            "total": len(manifest),
+            "completed": len(done),
+            "remaining_total": all_rem_count,
+            "session_limit": batch_limit,
+            "remaining": blind_batch,
+        }
 
     @fapp.post("/api/vote")
     async def post_vote(req: Request):
@@ -499,6 +617,8 @@ def web():
 
         by_comp: Dict[str, Dict[str, int]] = defaultdict(lambda: {"win": 0, "tie": 0, "loss": 0, "total": 0})
         sh_comp: Dict[str, Dict[str, int]] = defaultdict(lambda: {"win": 0, "tie": 0, "loss": 0, "total": 0})
+        covered_by_comp: Dict[str, set] = defaultdict(set)
+        covered_all = set()
         rater_counts: Counter[str] = Counter()
 
         for (rater, pid), rec in latest.items():
@@ -507,6 +627,8 @@ def web():
             rater_counts[rater] += 1
             m = by_id[pid]
             comp = m["comparison"]
+            covered_all.add(pid)
+            covered_by_comp[comp].add(pid)
 
             def _tally(choice: Optional[str], bucket: Dict[str, int]):
                 if choice == "tie":
@@ -534,6 +656,7 @@ def web():
             sh = sh_comp[comp]
             sh_dec = sh["win"] + sh["loss"]
             summary[comp] = {
+                "pairs_covered": len(covered_by_comp[comp]),
                 "overall": {
                     "open_vsqa_win": w, "tie": t, "bf16_sla_win": l, "total": tot,
                     "win_or_tie_pct": round(100.0 * (w + t) / tot, 1) if tot else 0.0,
@@ -558,6 +681,7 @@ def web():
             "n_raters": len(rater_counts),
             "per_rater_votes": dict(rater_counts),
             "total_votes": len(latest),
+            "unique_pairs_covered": f"{len(covered_all)}/{len(manifest)}",
             "comparisons": summary,
             "latex_rows": latex_rows,
         })
