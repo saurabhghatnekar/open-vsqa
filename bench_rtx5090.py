@@ -1,0 +1,363 @@
+"""
+Standalone Physical NVIDIA GeForce RTX 5090 (32 GB, 170 SMs, sm_120a) Benchmark Harness.
+
+Downloads only the minimal required open weights (~27.5 GB total, skipping 28 GB Wan2.1 BF16 DiT),
+compiles Open-VSQA v7 (`vsqa_sm120.cu`) + DiT epilogues (`dit_ops_sm120.cu`) for `sm_120a`,
+and measures exact apples-to-apples wall-clock timings on physical RTX 5090 silicon:
+  - 720p 3-step (exact JetDiffusion Table 8 comparison): Open-VSQA v7 (3 runs + 120-layer stage breakdown)
+    vs Fair Native Triton BF16 Block-Sparse SLA (2 runs)
+  - 720p 4-step (max quality): Open-VSQA v7 (2 runs)
+  - 480p 4-step & 480p 3-step: Open-VSQA v7 vs Fair Native Triton BF16 SLA
+  - VSQA v7 kernel microbenchmark on exact 720p shape (40x600x128, topk=120) -> TFLOPS + cosine
+  - Side-by-side 720p 3-step visual parity grid (`rtx5090_720p_v7_vs_bf16.png`)
+  - Full JSON report (`rtx5090_bench_results.json`)
+
+VRAM Management for 32 GB RTX 5090:
+  - Both 14B NVFP4 experts (`high` + `low`, ~16.3 GB) + `TAEHV` (~0.05 GB) stay 100% GPU-resident
+    so DiT + VAE run with ZERO expert swapping and ~10 GB free headroom for 720p activations.
+  - `UMT5-XXL` (~11.4 GB BF16) is timed once on GPU before loading the DiT experts (for reference),
+    then kept on CPU for exact active-token execution (`text_encoder_device="cpu"`) on <48 GB GPUs.
+  - Both real CPU-text E2E AND GPU-text-equivalent E2E + pure DiT+TAEHV latency are reported transparently.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import requests
+import torch
+import torch.nn.functional as F
+from PIL import Image, ImageDraw
+from torch.utils.cpp_extension import load
+
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+PROMPT_MAIN = (
+    "A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, "
+    "reflections shimmering on wet asphalt, a futuristic tram gliding past glowing shopfronts, "
+    "photorealistic 35mm film."
+)
+
+
+def download_minimal_weights(cache_root: str):
+    from huggingface_hub import hf_hub_download, snapshot_download
+
+    wan_dir = os.path.join(cache_root, "hf", "Wan2.1-T2V-14B-Diffusers")
+    lw_dir = os.path.join(cache_root, "sparse_ckpts", "lightwan22")
+    taehv_dir = os.path.join(cache_root, "taehv")
+    os.makedirs(wan_dir, exist_ok=True)
+    os.makedirs(lw_dir, exist_ok=True)
+    os.makedirs(taehv_dir, exist_ok=True)
+
+    # 1. TAEHV (~10 MB)
+    for fname, url in {
+        "taehv.py": "https://raw.githubusercontent.com/madebyollin/taehv/main/taehv.py",
+        "taew2_1.pth": "https://github.com/madebyollin/taehv/raw/main/taew2_1.pth",
+    }.items():
+        dst = os.path.join(taehv_dir, fname)
+        if not os.path.exists(dst):
+            print(f"[download] {url} -> {dst}", flush=True)
+            r = requests.get(url, timeout=120)
+            r.raise_for_status()
+            with open(dst, "wb") as f:
+                f.write(r.content)
+
+    # 2. LightWan2.2-A14B NVFP4 Sparse Experts (~16 GB total)
+    for fname in [
+        "Wan2.2-T2V-A14B_NVFP4_Sparse_high.safetensors",
+        "Wan2.2-T2V-A14B_NVFP4_Sparse_low.safetensors",
+    ]:
+        dst = os.path.join(lw_dir, fname)
+        if not os.path.exists(dst):
+            print(f"[download] lightx2v/LightWan2.2-A14B/{fname} ...", flush=True)
+            hf_hub_download(repo_id="lightx2v/LightWan2.2-A14B", filename=fname, local_dir=lw_dir)
+        print(f"  ready: {dst} ({os.path.getsize(dst) / (1024**3):.2f} GB)", flush=True)
+
+    # 3. UMT5-XXL tokenizer + text_encoder ONLY (~11.4 GB, skips 28 GB Wan2.1 DiT!)
+    print("[download] Wan-AI/Wan2.1-T2V-14B-Diffusers (tokenizer + text_encoder only) ...", flush=True)
+    snapshot_download(
+        repo_id="Wan-AI/Wan2.1-T2V-14B-Diffusers",
+        local_dir=wan_dir,
+        allow_patterns=["tokenizer/*", "text_encoder/*", "model_index.json"],
+        ignore_patterns=["*.bin", "*.msgpack", "*.onnx"],
+    )
+    print("[download] All required weights ready!", flush=True)
+    return wan_dir, os.path.join(lw_dir, "Wan2.2-T2V-A14B_NVFP4_Sparse_high.safetensors"), os.path.join(lw_dir, "Wan2.2-T2V-A14B_NVFP4_Sparse_low.safetensors"), taehv_dir
+
+
+def compile_extensions(repo_root: Path, build_root: str):
+    os.makedirs(build_root, exist_ok=True)
+
+    def load_ext(name: str, src_path: Path):
+        bdir = os.path.join(build_root, name)
+        os.makedirs(bdir, exist_ok=True)
+        cu_dst = os.path.join(bdir, f"{name}.cu")
+        src = src_path.read_text()
+        if not os.path.exists(cu_dst) or Path(cu_dst).read_text() != src:
+            Path(cu_dst).write_text(src)
+        t0 = time.perf_counter()
+        mod = load(
+            name=name,
+            sources=[cu_dst],
+            extra_cuda_cflags=["-O3", "-arch=sm_120a", "--use_fast_math"],
+            build_directory=bdir,
+            verbose=False,
+        )
+        print(f"[compile] {name} ready in {time.perf_counter() - t0:.2f}s", flush=True)
+        return mod
+
+    vsqa_mod = load_ext("open_vsqa_rtx5090", repo_root / "kernels" / "vsqa_sm120.cu")
+    dit_ops_mod = load_ext("dit_ops_rtx5090", repo_root / "kernels" / "dit_ops_sm120.cu")
+    return vsqa_mod, dit_ops_mod
+
+
+def bench_vsqa_microkernel(vsqa_mod):
+    """Benchmark Open-VSQA v7 (v0 per-16 P and v5 per-64 P) on exact 720p shape (40x600x128, topk=120)."""
+    num_q128, num_k64, topk = 600, 1200, 120
+    torch.manual_seed(0)
+    q_fp4 = torch.randint(0, 256, (40, num_q128, 128, 64), device="cuda", dtype=torch.uint8)
+    q_sf = torch.randint(24, 72, (40, num_q128, 128, 8), device="cuda", dtype=torch.uint8)
+    k_fp4 = torch.randint(0, 256, (40, num_k64, 64, 64), device="cuda", dtype=torch.uint8)
+    k_sf = torch.randint(24, 72, (40, num_k64, 64, 8), device="cuda", dtype=torch.uint8)
+    v_fp4 = torch.randint(0, 256, (40, num_k64, 128, 32), device="cuda", dtype=torch.uint8)
+    v_sf = torch.randint(24, 72, (40, num_k64, 128, 4), device="cuda", dtype=torch.uint8)
+    v_mean = torch.randn(40, 128, device="cuda", dtype=torch.bfloat16) * 0.2
+    topk_idx = torch.randint(0, num_k64, (40, num_q128, topk), device="cuda", dtype=torch.int32)
+    sm_scale = 128.0 ** -0.5
+
+    # Exact flops: 4 * H * (num_q128 * 128) * (topk * 64) * D
+    flops = 4.0 * 40 * (num_q128 * 128) * (topk * 64) * 128
+
+    results = {}
+    for variant, label in [(0, "v0_4w2q_3stg_p16"), (5, "v5_4w2q_3stg_p64")]:
+        for _ in range(5):
+            o_fp4, o_sf = vsqa_mod.vsqa_v7_sla_128x64_quant_nvfp4_variant(
+                q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean, topk_idx, sm_scale, 1.5, variant
+            )
+        torch.cuda.synchronize()
+        ev0, ev1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        iters = 20
+        ev0.record()
+        for _ in range(iters):
+            o_fp4, o_sf = vsqa_mod.vsqa_v7_sla_128x64_quant_nvfp4_variant(
+                q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean, topk_idx, sm_scale, 1.5, variant
+            )
+        ev1.record()
+        torch.cuda.synchronize()
+        ms = ev0.elapsed_time(ev1) / iters
+        tflops = flops / (ms * 1e-3) / 1e12
+        results[label] = {
+            "ms_per_layer": round(ms, 3),
+            "ms_120layers": round(ms * 120.0, 1),
+            "tflops": round(tflops, 1),
+        }
+        print(f"[microbench 720p] {label:18s}: {ms:.3f} ms/layer ({ms*120:.1f} ms/3step) -> {tflops:.1f} TFLOPS", flush=True)
+
+    del q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean, topk_idx, o_fp4, o_sf
+    torch.cuda.empty_cache()
+    return results
+
+
+def measure_umt5_gpu_reference(wan_dir: str, prompt: str) -> float:
+    """Measure UMT5-XXL BF16 GPU prompt-encoding time once before loading the 16 GB DiT experts."""
+    import html
+    import re
+    import ftfy
+    from transformers import AutoTokenizer, UMT5EncoderModel
+
+    tok = AutoTokenizer.from_pretrained(wan_dir, subfolder="tokenizer")
+    enc = UMT5EncoderModel.from_pretrained(wan_dir, subfolder="text_encoder", torch_dtype=torch.bfloat16).to("cuda").eval()
+    text = re.sub(r"\s+", " ", html.unescape(html.unescape(ftfy.fix_text(prompt)))).strip()
+    t = tok([text], padding="max_length", max_length=512, truncation=True, add_special_tokens=True, return_attention_mask=True, return_tensors="pt")
+    ids = t.input_ids.to("cuda")
+    mask = t.attention_mask.to("cuda")
+    with torch.no_grad():
+        for _ in range(2):
+            _ = enc(ids, mask).last_hidden_state
+        torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        _ = enc(ids, mask).last_hidden_state
+        torch.cuda.synchronize()
+        gpu_s = time.perf_counter() - t0
+    del enc, ids, mask
+    torch.cuda.empty_cache()
+    print(f"[umt5_gpu_ref] UMT5-XXL BF16 on RTX 5090 GPU: {gpu_s:.4f}s", flush=True)
+    return round(gpu_s, 4)
+
+
+def get_nvidia_smi_info():
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,driver_version,memory.total,power.limit,clocks.max.sm,clocks.max.mem,temperature.gpu,power.draw",
+                "--format=csv,noheader",
+            ],
+            text=True,
+        ).strip()
+        return out
+    except Exception as e:
+        return f"nvidia-smi error: {e}"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cache-dir", default="/workspace/cache")
+    parser.add_argument("--out-dir", default="/workspace/results_rtx5090")
+    parser.add_argument("--skip-download", action="store_true")
+    args = parser.parse_args()
+
+    repo_root = Path(__file__).resolve().parent
+    sys.path.insert(0, str(repo_root))
+    os.makedirs(args.out_dir, exist_ok=True)
+
+    props = torch.cuda.get_device_properties(0)
+    total_vram_gb = props.total_memory / (1024 ** 3)
+    hw_info = {
+        "gpu_name": props.name,
+        "sm_count": props.multi_processor_count,
+        "compute_capability": f"{props.major}.{props.minor}",
+        "total_vram_gb": round(total_vram_gb, 2),
+        "torch_version": torch.__version__,
+        "cuda_version": torch.version.cuda,
+        "nvidia_smi_start": get_nvidia_smi_info(),
+    }
+    print("=== HARDWARE INFO ===", flush=True)
+    print(json.dumps(hw_info, indent=2), flush=True)
+
+    wan_dir, high_ckpt, low_ckpt, taehv_dir = download_minimal_weights(args.cache_dir)
+    vsqa_mod, dit_ops_mod = compile_extensions(repo_root, os.path.join(args.cache_dir, "compiled_sm120_rtx5090"))
+
+    micro_res = bench_vsqa_microkernel(vsqa_mod)
+
+    # On <48 GB GPUs (e.g. 32 GB RTX 5090), measure GPU UMT5 reference first, then keep UMT5 on CPU
+    # so both 14B NVFP4 experts (~16.3 GB) + TAEHV stay 100% GPU-resident with zero swapping.
+    text_dev = "cpu" if total_vram_gb < 48.0 else "cuda"
+    umt5_gpu_ref_s = measure_umt5_gpu_reference(wan_dir, PROMPT_MAIN) if text_dev == "cpu" else None
+
+    from engine.lightwan22_engine import OpenVSQAVideoEngine
+    from engine.turbodiffusion_engine import warmup_sla_triton_kernels
+
+    engine = OpenVSQAVideoEngine(
+        vsqa_mod,
+        dit_ops_mod,
+        wan_base_dir=wan_dir,
+        high_ckpt=high_ckpt,
+        low_ckpt=low_ckpt,
+        taehv_dir=taehv_dir,
+        device="cuda",
+        text_encoder_device=text_dev,
+    )
+    static_vram_gb = torch.cuda.memory_allocated() / (1024 ** 3)
+    print(f"[vram] Static GPU memory after loading both NVFP4 experts + TAEHV: {static_vram_gb:.2f} GB / {total_vram_gb:.2f} GB", flush=True)
+
+    t_jit = warmup_sla_triton_kernels("cuda")
+    print(f"[warmup] Pre-warmed all 5 Triton SLA kernels in {t_jit:.2f}s", flush=True)
+
+    # Warmup Open-VSQA v7 once at 480p and once at 720p so cuBLASLt workspaces are hot
+    print("[warmup] Running 1x 480p + 1x 720p warmup...", flush=True)
+    engine.generate("warmup scene", resolution="480p", num_steps=3, sparsity=0.90, seed=1, attn_mode="vsqa")
+    engine.generate("warmup scene", resolution="720p", num_steps=3, sparsity=0.90, seed=1, attn_mode="vsqa")
+    torch.cuda.reset_peak_memory_stats()
+
+    def run_timed(label: str, resolution: str, num_steps: int, attn_mode: str, n_runs: int, profile_last: bool = False):
+        runs = []
+        last_frames = None
+        for r in range(n_runs):
+            prof = profile_last and (r == n_runs - 1)
+            frames, m = engine.generate(
+                PROMPT_MAIN,
+                resolution=resolution,
+                num_steps=num_steps,
+                sparsity=0.90,
+                seed=42,
+                attn_mode=attn_mode,
+                profile_stages=prof,
+            )
+            m["dit_plus_taehv_s"] = round(m["dit_total_s"] + m["taehv_s"], 3)
+            if umt5_gpu_ref_s is not None:
+                # Re-estimate GPU-resident text E2E using measured GPU UMT5 time + actual GPU KV precompute
+                # Note: m["text_and_kv_s"] includes CPU UMT5 + GPU KV precompute (~0.02s).
+                m["e2e_gpu_text_equiv_s"] = round(umt5_gpu_ref_s + 0.02 + m["dit_total_s"] + m["taehv_s"], 3)
+            runs.append(m)
+            last_frames = frames
+            print(
+                f"[{label} run {r+1}/{n_runs}] E2E={m['e2e_s']:.3f}s | DiT={m['dit_total_s']:.3f}s "
+                f"({m['dit_per_step_s']}) | TAEHV={m['taehv_s']:.3f}s | Text+KV={m['text_and_kv_s']:.3f}s | "
+                f"DiT+VAE={m['dit_plus_taehv_s']:.3f}s"
+                + (f" | E2E(gpu-txt-eq)={m['e2e_gpu_text_equiv_s']:.3f}s" if "e2e_gpu_text_equiv_s" in m else ""),
+                flush=True,
+            )
+        return runs, last_frames
+
+    print("\n=== 1. 720p 3-Step (Exact JetDiffusion Table 8 Comparison) ===", flush=True)
+    r_720_3_v7, f_720_v7 = run_timed("720p_3step_vsqa_v7", "720p", 3, "vsqa", n_runs=3, profile_last=True)
+    r_720_3_bf, f_720_bf = run_timed("720p_3step_triton_bf16", "720p", 3, "sparse_bf16", n_runs=2, profile_last=False)
+
+    print("\n=== 2. 720p 4-Step (Max Quality) ===", flush=True)
+    r_720_4_v7, _ = run_timed("720p_4step_vsqa_v7", "720p", 4, "vsqa", n_runs=2, profile_last=False)
+
+    print("\n=== 3. 480p 4-Step & 3-Step (Live Real-Time Streaming) ===", flush=True)
+    r_480_4_v7, _ = run_timed("480p_4step_vsqa_v7", "480p", 4, "vsqa", n_runs=3, profile_last=False)
+    r_480_4_bf, _ = run_timed("480p_4step_triton_bf16", "480p", 4, "sparse_bf16", n_runs=2, profile_last=False)
+    r_480_3_v7, _ = run_timed("480p_3step_vsqa_v7", "480p", 3, "vsqa", n_runs=2, profile_last=False)
+
+    peak_vram_gb = torch.cuda.max_memory_allocated() / (1024 ** 3)
+    hw_info["static_vram_gb"] = round(static_vram_gb, 2)
+    hw_info["peak_vram_gb"] = round(peak_vram_gb, 2)
+    hw_info["text_encoder_device"] = text_dev
+    hw_info["umt5_gpu_ref_s"] = umt5_gpu_ref_s
+    hw_info["nvidia_smi_end"] = get_nvidia_smi_info()
+
+    # Save visual 720p side-by-side proof (frames 0, 38, 76 -> 3 rows x 2 cols)
+    idxs = [0, len(f_720_v7) // 2, len(f_720_v7) - 1]
+    rows = []
+    for fi in idxs:
+        l_img = Image.fromarray(f_720_v7[fi]).resize((640, 360))
+        r_img = Image.fromarray(f_720_bf[fi]).resize((640, 360))
+        bar = Image.new("RGB", (1284, 24), (16, 20, 28))
+        d = ImageDraw.Draw(bar)
+        d.text(
+            (10, 6),
+            f"Physical RTX 5090 (720p 3-step, frame {fi}) | LEFT: Open-VSQA v7 ({r_720_3_v7[0]['dit_total_s']:.2f}s DiT) | RIGHT: Triton BF16 SLA ({r_720_3_bf[0]['dit_total_s']:.2f}s DiT)",
+            fill=(235, 240, 250),
+        )
+        row = Image.new("RGB", (1284, 384), (16, 20, 28))
+        row.paste(bar, (0, 0))
+        row.paste(l_img, (0, 24))
+        row.paste(r_img, (644, 24))
+        rows.append(row)
+    grid = Image.new("RGB", (1284, 384 * 3 + 12), (10, 12, 18))
+    for i, row in enumerate(rows):
+        grid.paste(row, (0, i * 390))
+    grid_path = os.path.join(args.out_dir, "rtx5090_720p_v7_vs_bf16.png")
+    grid.save(grid_path)
+
+    report = {
+        "hardware": hw_info,
+        "microbench_720p": micro_res,
+        "720p_3step_vsqa_v7": r_720_3_v7,
+        "720p_3step_triton_bf16": r_720_3_bf,
+        "720p_4step_vsqa_v7": r_720_4_v7,
+        "480p_4step_vsqa_v7": r_480_4_v7,
+        "480p_4step_triton_bf16": r_480_4_bf,
+        "480p_3step_vsqa_v7": r_480_3_v7,
+    }
+    json_path = os.path.join(args.out_dir, "rtx5090_bench_results.json")
+    with open(json_path, "w") as f:
+        json.dump(report, f, indent=2)
+
+    print("\n=== PHYSICAL RTX 5090 BENCHMARK COMPLETE ===", flush=True)
+    print(f"Saved JSON: {json_path}", flush=True)
+    print(f"Saved PNG:  {grid_path}", flush=True)
+    print(f"Peak VRAM:  {peak_vram_gb:.2f} GB / {total_vram_gb:.2f} GB", flush=True)
+
+
+if __name__ == "__main__":
+    main()

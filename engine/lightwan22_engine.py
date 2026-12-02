@@ -609,18 +609,20 @@ class OpenVSQAVideoEngine:
         low_ckpt: str = "/cache/sparse_ckpts/lightwan22/Wan2.2-T2V-A14B_NVFP4_Sparse_low.safetensors",
         taehv_dir: str = "/cache/taehv",
         device: str = "cuda",
+        text_encoder_device: Optional[str] = None,
     ):
         from transformers import AutoTokenizer, UMT5EncoderModel
 
         self.device = device
+        self.text_encoder_device = text_encoder_device or device
         self.vsqa_mod = vsqa_mod
         self.dit_ops_mod = dit_ops_mod
 
-        print("Loading UMT5-XXL tokenizer & text encoder...")
+        print(f"Loading UMT5-XXL tokenizer & text encoder (device={self.text_encoder_device})...")
         self.tokenizer = AutoTokenizer.from_pretrained(wan_base_dir, subfolder="tokenizer")
         self.text_encoder = UMT5EncoderModel.from_pretrained(
             wan_base_dir, subfolder="text_encoder", torch_dtype=torch.bfloat16
-        ).to(device).eval()
+        ).to(self.text_encoder_device).eval()
 
         if taehv_dir not in sys.path:
             sys.path.insert(0, taehv_dir)
@@ -648,9 +650,21 @@ class OpenVSQAVideoEngine:
             [text], padding="max_length", max_length=max_seq_len, truncation=True,
             add_special_tokens=True, return_attention_mask=True, return_tensors="pt"
         )
+        seq_len = int(toks.attention_mask.sum().item())
+        if self.text_encoder_device == "cpu":
+            # Exact active-token execution on CPU: pad tokens have mask=0 and are zeroed below.
+            ids = toks.input_ids[:, :seq_len]
+            mask = toks.attention_mask[:, :seq_len]
+            active_emb = self.text_encoder(ids, mask).last_hidden_state
+            emb = torch.zeros(
+                (1, max_seq_len, active_emb.shape[-1]),
+                dtype=torch.bfloat16,
+                device=self.device,
+            )
+            emb[:, :seq_len, :] = active_emb.to(device=self.device, dtype=torch.bfloat16, non_blocking=True)
+            return emb.contiguous(), seq_len
         ids = toks.input_ids.to(self.device)
         mask = toks.attention_mask.to(self.device)
-        seq_len = int(mask.sum().item())
         emb = self.text_encoder(ids, mask).last_hidden_state
         emb[:, seq_len:, :] = 0.0
         return emb.to(torch.bfloat16).contiguous(), seq_len
