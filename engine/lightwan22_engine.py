@@ -251,6 +251,7 @@ class LightWan22Block:
                 q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean,
                 topk_idx.to(torch.int32), sm_scale, self.sa_o.igs, vsqa_variant
             )
+            del qkv_raw, q_fp4, q_sf, q_pool, k_fp4, k_sf, k_pool_centered, v_fp4, v_sf, v_mean, sc, topk_idx
             _acc("sa_vsqa_ms", t0)
             t0 = _rec()
         elif attn_mode == "sparse_bf16":
@@ -261,12 +262,16 @@ class LightWan22Block:
             q_raw = qkv_raw[:, :5120].contiguous()
             k_raw = qkv_raw[:, 5120:10240].contiguous()
             v_raw = qkv_raw[:, 10240:].contiguous()
+            del qkv_raw
             q = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(q_raw, self.sa_q_bias, self.sa_norm_q, self.sa_alpha_q, 1e-6).view(N, 40, 64, 2).float()
             k = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(k_raw, self.sa_k_bias, self.sa_norm_k, self.sa_alpha_k, 1e-6).view(N, 40, 64, 2).float()
+            del q_raw, k_raw
             rc, rs = rope_cos.unsqueeze(1), rope_sin.unsqueeze(1)
             q_rot = torch.stack([q[..., 0] * rc - q[..., 1] * rs, q[..., 0] * rs + q[..., 1] * rc], dim=-1).view(N, 40, 128).transpose(0, 1).to(torch.bfloat16).contiguous()
             k_rot = torch.stack([k[..., 0] * rc - k[..., 1] * rs, k[..., 0] * rs + k[..., 1] * rc], dim=-1).view(N, 40, 128).transpose(0, 1).to(torch.bfloat16).contiguous()
+            del q, k
             v_h = (v_raw * self.sa_alpha_v + self.sa_v_bias).view(N, 40, 128).transpose(0, 1).contiguous()
+            del v_raw
 
             num_q128 = N // 128
             num_k64 = N // 64
@@ -276,10 +281,12 @@ class LightWan22Block:
             _, topk_idx = torch.topk(torch.bmm(q_pool, k_pool_c.transpose(-2, -1)), k=topk_k64, dim=-1, sorted=False)
 
             o_heads = triton_block_sparse_bf16_attn(q_rot, k_rot, v_h, topk_idx, sm_scale, blk_q=128, blk_k=64)
+            del q_rot, k_rot, v_h, q_pool, k_pool, k_pool_c, topk_idx
             _acc("sa_vsqa_ms", t0)
             t0 = _rec()
             # fused_head_transpose_quant_nvfp4 expects 4D [40, num_q128, 128, 128] (computes N = size(1) * size(2))
             o_fp4, o_sf = dit_ops_mod.fused_head_transpose_quant_nvfp4(o_heads, self.sa_o.igs)
+            del o_heads
         else:
             q_raw = qkv_raw[:, :5120].contiguous()
             k_raw = qkv_raw[:, 5120:10240].contiguous()
@@ -631,6 +638,8 @@ class OpenVSQAVideoEngine:
 
         self.expert_high = LightWan22Expert(high_ckpt, dit_ops_mod, device=device)
         self.expert_low = LightWan22Expert(low_ckpt, dit_ops_mod, device=device)
+        total_vram_gb = torch.cuda.get_device_properties(device).total_memory / (1024 ** 3)
+        self.taehv_parallel = total_vram_gb >= 48.0
 
         self._rope_cache: Dict[Tuple, Tuple[torch.Tensor, torch.Tensor]] = {}
 
@@ -678,7 +687,7 @@ class OpenVSQAVideoEngine:
     def decode_taehv(self, latents_ncthw: torch.Tensor) -> np.ndarray:
         frames_ntchw = self.taehv.decode_video(
             latents_ncthw.transpose(1, 2).to(torch.bfloat16),
-            parallel=True,
+            parallel=self.taehv_parallel,
             show_progress_bar=False,
         )
         frames_u8 = (

@@ -37,6 +37,7 @@ from torch.utils.cpp_extension import load
 
 os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "12.0a")
 
 PROMPT_MAIN = (
     "A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, "

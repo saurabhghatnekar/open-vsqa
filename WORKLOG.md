@@ -163,6 +163,17 @@ Our v1 stage profiler (`profile_720p_3step` across 120 layers) immediately expos
   - **720p 3-step (`N = 4`, incl. 130-token long prompt):**
     - **Paired Speedup:** `7.553 ± 0.044 s` vs `15.436 ± 0.046 s` = **`2.043× ± 0.006×` E2E (`2.101×` DiT)** *(thermal steady-state after 60× 480p renders)*.
     - **CLIP Text-Image Alignment:** `28.562` vs `28.568` (`Δ = -0.006 ± 0.357`, virtually identical); **CLIP Temporal:** `98.92 vs 98.96` (adj), `98.02 vs 98.00` (anc); **CLIP I2I:** **`97.81 ± 1.26`**; **Flicker:** `11.68` vs `12.84` (v7 slightly smoother); **Sharpness Ratio:** `0.911 ± 0.109`.
+- **Exact 1-to-1 Physical `NVIDIA GeForce RTX 5090` Verification (`bench_rtx5090.py`, Runpod Secure Cloud `EUR-IS-1`, `170` SMs, `32,607 MiB`, `600 W`, `CUDA 12.8.93`, `PyTorch 2.8.0+cu128`, total spend `\$0.30`, pod deleted immediately after):**
+  - **32 GB Consumer VRAM Support (`engine/lightwan22_engine.py`):** Added `text_encoder_device="cpu"` (exact active-token execution with `OMP_NUM_THREADS=16` = `~0.25–0.37 s`, keeping both 14B NVFP4 experts `16.33 GB` + `TAEHV` 100% GPU-resident with zero DiT swaps), automatic `taehv_parallel=False` streaming decode on `< 48 GB` GPUs (`0.43 s` @ 720p, avoiding `9.38 GB` batch-77 spike), and explicit intermediate tensor cleanup in `sparse_bf16`. **Peak VRAM: `25.54 GB / 31.36 GB`!**
+  - **VSQA v7 Microkernel on Physical RTX 5090 (`40×600×128, topk=120`):** `v5` (`4w2q_3stg_p64`) **`14.68–14.75 ms/layer` (`819–823 TFLOPS`)**; `v0` (`per-16 P`) `15.79–15.85 ms/layer` (`762–765 TFLOPS`).
+  - **Measured Physical RTX 5090 Latency (`sparsity = 0.90`, raw JSON: [docs/rtx5090_bench_results.json](docs/rtx5090_bench_results.json), visual proof: [docs/rtx5090_720p_v7_vs_bf16.png](docs/rtx5090_720p_v7_vs_bf16.png)):**
+    - **720p 3-step (exact JetDiffusion Table 8 hardware & geometry):**
+      - **`Open-VSQA v7`:** **`7.734 s` DiT** (`2.57–2.59 s/step`) · **`8.161 s` DiT+TAEHV** (**`1.43×` faster** than closed JetDiffusion's `11.64 s` on the exact same physical RTX 5090!) · **`8.217 s` GPU-text-equiv E2E** (`1.42×`) · **`8.434 s` real CPU-text E2E** (`1.38×`, `0.57× RT`).
+      - **120-layer stage breakdown (`7,716.5 ms`):** `sa_qkv=1,244.7 ms`, `sa_prep=280.6 ms` *(faster than RTX-PRO-6000's `304.7 ms` thanks to RTX 5090's `1,792 GB/s` GDDR7 + `3,150 MHz` boost!)*, `sa_vsqa=1,834.2 ms`, `sa_out=611.6 ms`, `cross_attn=1,172.4 ms`, `ffn=2,573.0 ms`.
+      - **vs Fair Native Triton `BF16 Block-Sparse SLA` on identical physical RTX 5090:** `8.434 s` vs `18.107 s` E2E = **`2.15×` faster E2E (`2.24×` DiT: `7.734 s` vs `17.300 s`)**.
+    - **720p 4-step (`Open-VSQA v7`):** **`10.530 s` DiT** · **`10.961 s` DiT+TAEHV** · **`11.334 s` real CPU-text E2E** — beats JetDiffusion's **3-step** `11.64 s` on the **same physical RTX 5090** while running 33% more denoising steps!
+    - **480p 4-step (`61` frames, `3.81 s` clip):** **`2.896 s` DiT** · **`3.033 s` DiT+TAEHV (`1.26× RT`)** · **`3.284 s` real CPU-text E2E (`1.16× RT`, `18.58 fps`)** vs Triton BF16 SLA `6.059 s` (**`1.85×` E2E / `1.96×` DiT**).
+    - **480p 3-step (`Open-VSQA v7`):** **`2.169 s` DiT** · **`2.308 s` DiT+TAEHV (`1.65× RT`)** · **`2.588 s` real CPU-text E2E (`1.47× RT`, `23.57 fps`)**.
 
 
 
