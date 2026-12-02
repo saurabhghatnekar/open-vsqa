@@ -13,8 +13,6 @@ Stop / clean up later:
     modal app stop --profile ghatnekar-saurabh open-vsqa-human-ab
 """
 
-from __future__ import annotations
-
 import json
 import math
 import os
