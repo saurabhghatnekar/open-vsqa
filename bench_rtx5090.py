@@ -451,24 +451,44 @@ def main():
     peak_vsqa_gb = torch.cuda.max_memory_allocated() / (1024 ** 3)
     print(f"[vram] Peak 720p VRAM (Open-VSQA v7, 100% GPU-resident): {peak_vsqa_gb:.2f} GB / {total_vram_gb:.2f} GB", flush=True)
 
-    print("\n=== 2. Fair Native Triton BF16 SLA Baseline ===", flush=True)
+    print("\n=== 2. Fair Native Triton BF16 SLA Baseline (+ Official SageAttention3 E2E if installed) ===", flush=True)
     # On 32GB GPUs, unfused sparse_bf16 allocates extra BF16 Q/K/V/O buffers; keep text_encoder on GPU if it fits,
     # otherwise note gracefully if sparse_bf16 requires offloading UMT5 (an extra VRAM win of Open-VSQA v7!).
+    import gc
     r_720_3_bf, f_720_bf = [], None
     r_480_4_bf = []
+    bf_oom = False
     try:
         r_720_3_bf, f_720_bf = run_timed("720p_3step_triton_bf16", "720p", 3, "sparse_bf16", n_runs=2, profile_last=False)
         r_480_4_bf, _ = run_timed("480p_4step_triton_bf16", "480p", 4, "sparse_bf16", n_runs=2, profile_last=False)
         hw_info["sparse_bf16_fit_all_gpu"] = True
     except torch.cuda.OutOfMemoryError:
-        print("[vram] Unfused sparse_bf16 OOMed 32GB with FP8 UMT5 GPU-resident -> offloading UMT5 to CPU for sparse_bf16 only!", flush=True)
+        bf_oom = True
+
+    if bf_oom:
+        print("[vram] Unfused sparse_bf16 OOMed 32GB with FP8 UMT5 GPU-resident -> caching prompt embedding & freeing UMT5 for sparse_bf16/sage3 only!", flush=True)
+        # Encode PROMPT_MAIN once on GPU (identical embedding!) before freeing UMT5 from VRAM so sparse_bf16/sage3 fit cleanly on 32GB
+        cached_ctx, cached_seq_len = engine.encode_prompt_with_len(PROMPT_MAIN)
+        del engine.text_encoder
+        engine.text_encoder = None
+        engine.encode_prompt_with_len = lambda prompt, max_seq_len=512: (cached_ctx, cached_seq_len)
+        gc.collect()
         torch.cuda.empty_cache()
-        engine.text_encoder.to("cpu")
-        engine.text_encoder_device = "cpu"
-        torch.cuda.empty_cache()
+        print(f"[vram] After freeing UMT5 from GPU: {torch.cuda.memory_allocated() / (1024**3):.2f} GB allocated", flush=True)
         r_720_3_bf, f_720_bf = run_timed("720p_3step_triton_bf16", "720p", 3, "sparse_bf16", n_runs=2, profile_last=False)
         r_480_4_bf, _ = run_timed("480p_4step_triton_bf16", "480p", 4, "sparse_bf16", n_runs=2, profile_last=False)
         hw_info["sparse_bf16_fit_all_gpu"] = False
+
+    r_720_3_s3, r_480_4_s3 = [], []
+    try:
+        from sageattn3 import sageattn3_blackwell  # noqa: F401
+        print("\n=== 3. Official SageAttention3 (Blackwell Dense FP4) E2E on Physical RTX 5090 ===", flush=True)
+        gc.collect()
+        torch.cuda.empty_cache()
+        r_480_4_s3, _ = run_timed("480p_4step_sage3_fp4", "480p", 4, "sage3", n_runs=2, profile_last=False)
+        r_720_3_s3, _ = run_timed("720p_3step_sage3_fp4", "720p", 3, "sage3", n_runs=2, profile_last=False)
+    except Exception as e:
+        print(f"[sage3 e2e skipped/err]: {e}", flush=True)
 
     peak_vram_gb = torch.cuda.max_memory_allocated() / (1024 ** 3)
     hw_info["static_vram_gb"] = round(static_vram_gb, 2)
@@ -513,6 +533,8 @@ def main():
         "480p_4step_vsqa_v7": r_480_4_v7,
         "480p_4step_triton_bf16": r_480_4_bf,
         "480p_3step_vsqa_v7": r_480_3_v7,
+        "720p_3step_sage3_fp4": r_720_3_s3,
+        "480p_4step_sage3_fp4": r_480_4_s3,
     }
     json_path = os.path.join(args.out_dir, "rtx5090_bench_results.json")
     with open(json_path, "w") as f:

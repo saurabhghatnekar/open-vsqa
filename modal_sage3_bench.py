@@ -389,16 +389,17 @@ def run_sage3_head_to_head():
                 for _ in range(2):
                     frames_last, st = engine.generate(prompt, resolution=res_name, num_steps=steps, sparsity=sp_val, seed=42, attn_mode=attn_mode, vsqa_variant=v_var)
                     runs.append(st)
-                e2e_avg = sum(r["total_e2e_s"] for r in runs) / len(runs)
-                dit_avg = sum(r["dit_s"] for r in runs) / len(runs)
-                vid_s = runs[0]["num_frames"] / 16.0
+                e2e_avg = sum(r["e2e_s"] for r in runs) / len(runs)
+                dit_avg = sum(r["dit_total_s"] for r in runs) / len(runs)
+                n_frames = len(frames_last)
+                vid_s = n_frames / 16.0
                 e2e_results[res_key][m_label] = {
                     "e2e_s": round(e2e_avg, 3),
                     "dit_s": round(dit_avg, 3),
                     "text_kv_s": round(runs[0]["text_and_kv_s"], 3),
                     "taehv_s": round(runs[0]["taehv_s"], 3),
                     "rt_factor": round(vid_s / e2e_avg, 3),
-                    "fps": round(runs[0]["num_frames"] / e2e_avg, 2),
+                    "fps": round(n_frames / e2e_avg, 2),
                 }
                 # Keep 8 evenly spaced frames for CLIP scoring
                 idxs = np.linspace(0, len(frames_last) - 1, 8, dtype=int)

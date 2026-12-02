@@ -1,0 +1,94 @@
+{
+  "hardware": {
+    "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "sm_count": 188,
+    "torch": "2.11.0+cu128"
+  },
+  "model": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers (stock BF16, un-finetuned, 20-step UniPC CFG, 448x896x61, H=12, N=25088)",
+  "results": {
+    "fa2_bf16_dense": {
+      "mode": "fa2",
+      "sparsity": 0.0,
+      "total_pipe_s": 33.475,
+      "attn_calls": 1200,
+      "attn_total_s": 13.436,
+      "attn_per_call_ms": 11.197,
+      "clip_t2i": 34.89,
+      "vbench_subject_dino": 95.24,
+      "psnr_vs_fa2_db": 99.99,
+      "clip_i2i_vs_fa2": 100.0,
+      "attn_speedup_vs_fa2": 1.0,
+      "pipe_speedup_vs_fa2": 1.0
+    },
+    "sage3_fp4_dense": {
+      "mode": "sage3",
+      "sparsity": 0.0,
+      "total_pipe_s": 26.139,
+      "attn_calls": 1200,
+      "attn_total_s": 6.182,
+      "attn_per_call_ms": 5.151,
+      "clip_t2i": 32.08,
+      "vbench_subject_dino": 87.12,
+      "psnr_vs_fa2_db": 15.04,
+      "clip_i2i_vs_fa2": 88.09,
+      "attn_speedup_vs_fa2": 2.17,
+      "pipe_speedup_vs_fa2": 1.28
+    },
+    "open_vsqa_dense": {
+      "mode": "open_vsqa",
+      "sparsity": 0.0,
+      "total_pipe_s": 26.655,
+      "attn_calls": 1200,
+      "attn_total_s": 6.715,
+      "attn_per_call_ms": 5.595,
+      "clip_t2i": 34.41,
+      "vbench_subject_dino": 86.68,
+      "psnr_vs_fa2_db": 20.63,
+      "clip_i2i_vs_fa2": 94.78,
+      "attn_speedup_vs_fa2": 2.0,
+      "pipe_speedup_vs_fa2": 1.26
+    },
+    "triton_sla_sp75": {
+      "mode": "triton_sla",
+      "sparsity": 0.75,
+      "total_pipe_s": 23.365,
+      "attn_calls": 1200,
+      "attn_total_s": 3.406,
+      "attn_per_call_ms": 2.839,
+      "clip_t2i": 27.94,
+      "vbench_subject_dino": 84.44,
+      "psnr_vs_fa2_db": 15.93,
+      "clip_i2i_vs_fa2": 78.29,
+      "attn_speedup_vs_fa2": 3.94,
+      "pipe_speedup_vs_fa2": 1.43
+    },
+    "open_vsqa_sp75": {
+      "mode": "open_vsqa",
+      "sparsity": 0.75,
+      "total_pipe_s": 22.226,
+      "attn_calls": 1200,
+      "attn_total_s": 2.283,
+      "attn_per_call_ms": 1.903,
+      "clip_t2i": 27.68,
+      "vbench_subject_dino": 76.31,
+      "psnr_vs_fa2_db": 17.0,
+      "clip_i2i_vs_fa2": 74.64,
+      "attn_speedup_vs_fa2": 5.89,
+      "pipe_speedup_vs_fa2": 1.51
+    },
+    "open_vsqa_sp85": {
+      "mode": "open_vsqa",
+      "sparsity": 0.85,
+      "total_pipe_s": 21.607,
+      "attn_calls": 1200,
+      "attn_total_s": 1.671,
+      "attn_per_call_ms": 1.393,
+      "clip_t2i": 23.88,
+      "vbench_subject_dino": 69.38,
+      "psnr_vs_fa2_db": 15.42,
+      "clip_i2i_vs_fa2": 68.24,
+      "attn_speedup_vs_fa2": 8.04,
+      "pipe_speedup_vs_fa2": 1.55
+    }
+  }
+}
