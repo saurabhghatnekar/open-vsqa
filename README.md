@@ -1,65 +1,107 @@
-# Open-VSQA
+# Open-VSQA (`v0.2.0`)
 
-**Open-source Blackwell (`sm_120a`) NVFP4 Sparse Attention & Zero-Roundtrip 14B Video Diffusion Engine**
+**Universal Blackwell (`sm_120a`) NVFP4 Sparse & Causal Attention Library and Zero-Offload 14B Video Diffusion Engine**
 
-`Open-VSQA` is a clean-room CUDA/PTX inference engine for 14B Video Diffusion Transformers (`Wan2.2-A14B`) built specifically for NVIDIA Blackwell (`sm_120a`) silicon — combining a hand-tuned native block-scaled FP4 sparse attention kernel (`mxf4nvf4.block_scale.scale_vec::4X.m16n8k64`, up to **`875.8 TFLOPS`** on a stock 575 W consumer **`RTX 5090`** and **`892–915 TFLOPS`** on **`RTX PRO 6000`**), mathematically exact single-pass Smooth-K/Smooth-V quantization, exact log-weighted pad-folded cross-attention, and zero-roundtrip DiT epilogue fusions eliminating **`~740 GB`** of HBM traffic per 720p clip while fitting a dual-14B-expert pipeline inside **`25.53 GB / 31.36 GB`** VRAM on a consumer 32 GB GPU.
+`open-vsqa` is an open-source, `pip`-installable CUDA/PTX library and 14B video diffusion engine built natively for NVIDIA Blackwell (`sm_120a` — `RTX 5090` and `RTX PRO 6000`). Using hand-tuned `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` kernels paired with **$O(H_{kv}d)$ Dual-Invariant `Smooth-K` + Register-Fused `Smooth-V`**, `Open-VSQA` beats **PyTorch BF16 FA2**, official **SageAttention2++ (INT8/FP8)**, and official **SageAttention3 (FP4)** across **both `d=64` and `d=128`**, **causal and bidirectional**, **dense and block-sparse** workloads — while avoiding `SageAttention3`'s $\Omega(BHN^2/B_M)$ FP32 $\delta_s$ memory wall (`18.5×` lower workspace VRAM at 128K; zero 32 GB OOMs; zero CUTLASS TMA `XID 13` crashes).
 
-![Physical RTX 5090 720p 3-Step Visual Parity: Open-VSQA v7 vs Fair Triton 3.9 BF16 SLA](docs/rtx5090_720p_v7_vs_bf16.png)
-*Direct 1-to-1 physical `NVIDIA GeForce RTX 5090` 720p 3-step visual parity (frames 0, 38, 76; `seed=42`, identical 14B weights, `90%` sparsity, `TAEHV`). **Left:** `Open-VSQA v7` (`7.40 s` DiT / `7.88 s` DiT+VAE). **Right:** Fair native `Triton 3.9 BF16 SLA` (`17.35 s` DiT, **`2.34×` slower**).*
-
----
-
-## Verified Dual-GPU Results (`14B Wan2.2-A14B`, `90%` Sparsity)
-
-> **Honest Attribution:** Upstream pretrained open-source weights (`lightx2v/LightWan2.2-A14B`, step/CFG distillation + NVFP4 linears) and `TAEHV` deliver the first `~30×` speedup (`2,162 s → 73.4 s`). **Our engineering contribution is the `10.0×` jump from `73.4 s → 7.31 s`** over same-checkpoint Dense FA2 — and **`2.03–2.34×` DiT speedup** over a fair, zero-JIT-penalty native `Triton 3.9 BF16 Block-Sparse SLA` baseline on identical weights, seeds, routing, and `TAEHV`.
-
-| Configuration (`14B`, `90%` Sparse) | Physical GPU (`SMs`) | Steps | DiT Only | `DiT + TAEHV` | Full E2E | Key Comparison |
-|---|---|---:|---:|---:|---:|---|
-| **720p (`77×768×1280`, `4.81 s` clip, `N=76,800`)** | | | | | | |
-| Base `Wan2.1-14B` (50-step CFG BF16 + Wan VAE) | PRO 6000 (`188`) | 50 | `~2,150 s` | — | `~2,162 s` | `1.0×` baseline |
-| Same-Ckpt Dense FA2 (`LightWan2.2` + `TAEHV`) | PRO 6000 (`188`) | 4 | `72.97 s` | `73.33 s` | `73.40 s` | `29.5×` (upstream) |
-| `TurboDiffusion-14B` *(JetDiffusion Table 8)* | RTX 5090 (`170`) | 3 | `26.49 s` | — | `27.33 s` | `0.43×` vs Jet |
-| `LightWan2.2-A14B` *(JetDiffusion Table 8)* | RTX 5090 (`170`) | 3 | `11.61 s` | — | `12.28 s` | `0.95×` vs Jet |
-| Closed SOTA: JetDiffusion ([arXiv:2611.33268](https://arxiv.org/abs/2611.33268)) | RTX 5090 (`170`) | 3 | — | — | `11.64 s` | Closed reference |
-| Fair Native `Triton 3.9 BF16 SLA` *(same wts)* | RTX 5090 (`170`) | 3 | `17.347 s` | `17.805 s` | `17.864 s`* | `1.00×` (fair 5090) |
-| **`Open-VSQA v7` (Physical 5090, 575 W, `PT 2.15/cu13.2`)** | **RTX 5090 (`170`)** | **3** | **`7.404 s`** | **`7.883 s`** | **`7.942 s`**\* | **`2.34×` DiT / `1.48×` vs Jet** |
-| **`Open-VSQA v7` (Physical 5090, `EUR-IS-1` CPU UMT5)** | **RTX 5090 (`170`)** | **3** | `7.734 s` | `8.161 s` | **`8.434 s`**† | Real CPU-text E2E (`25.5 GB` VRAM) |
-| **`Open-VSQA v7` (Physical 5090, 575 W, `PT 2.15/cu13.2`)** | **RTX 5090 (`170`)** | **4** | **`10.190 s`** | **`10.652 s`** | **`10.711 s`**\* | **Beats Jet 3-step by `0.93 s` at 4 steps** |
-| Fair Native `Triton 3.9 BF16 SLA` *(same wts)* | PRO 6000 (`188`) | 3 | `14.870 s` | `15.220 s` | `15.272 s` | `1.00×` (fair 6000) |
-| **`Open-VSQA v7` (`RTX PRO 6000`, `PT 2.15`)** | **PRO 6000 (`188`)** | **3** | **`6.867 s`** | **`7.229 s`** | **`7.308 s`** | **`2.17×` DiT / `10.0×` vs FA2 (`296×`)** |
-| **`Open-VSQA v7` (`RTX PRO 6000`, `PT 2.15`)** | **PRO 6000 (`188`)** | **4** | **`9.205 s`** | **`9.566 s`** | **`9.634 s`** | Sub-10 s 4-step 720p |
-| **480p (`61×448×896`, `3.81 s` clip, `N=25,088`)** | | | | | | |
-| Fair Native `Triton 3.9 BF16 SLA` *(same wts)* | RTX 5090 (`170`) | 4 | `5.636 s` | `5.791 s` | `5.850 s`* | `1.00×` (fair 5090) |
-| **`Open-VSQA v7` (Physical 5090, `PT 2.15/cu13.2`)** | **RTX 5090 (`170`)** | **4** | **`2.777 s`** | **`2.928 s`** | **`2.987 s`**\* | **`2.03×` DiT · `1.28×` real-time (`20.4 fps`)** |
-| **`Open-VSQA v7` (Physical 5090, `PT 2.15/cu13.2`)** | **RTX 5090 (`170`)** | **3** | **`2.066 s`** | **`2.225 s`** | **`2.284 s`**\* | **`1.67×` real-time (`26.7 fps`)** |
-| **`Open-VSQA v7` (`RTX PRO 6000`, `PT 2.15`)** | **PRO 6000 (`188`)** | **4 / 3** | `2.56 / 1.95 s` | `2.66 / 2.05 s` | **`2.73 / 2.09 s`** | **`1.40×` / `1.83×` real-time** |
-
-*\*GPU-text-equivalent E2E (adds measured `0.039 s` GPU UMT5 + `0.020 s` KV projection); BF16 UMT5 is CPU-offloaded on 32 GB RTX 5090 (`0.27 s` on AVX512-BF16 EPYC `EUR-IS-1` → †`8.434 s` full CPU-text E2E; `4.8–6.4 s` on non-AVX512 15-vCPU `EUR-NO-1`). Quantizing UMT5-XXL to FP8 (`~5.7 GB`) fits 100% GPU-resident within the `5.83 GB` headroom.*
+![128K Causal LLM Throughput & O(Hd) vs O(N^2) Memory Wall](docs/figures/fig5_llm_128k_and_vram.png)
 
 ---
 
-## Automated 34-Clip Multi-Prompt Quality Audit (`68` Full 14B Videos)
+## Quick Install & 3-Line Python API (Blackwell `sm_120a`)
 
-Evaluated via `modal_quality_eval.py` comparing `Open-VSQA v7` vs fair native Triton `BF16 Block-Sparse SLA` on identical weights, seeds, `90%` routing, and `TAEHV` across **30 diverse VBench-style prompts @ 480p 4-step** (8 categories, including **3 long `122–130`-token prompts** testing multi-tile `L_pad = 128` cross-attention) + **4 prompts @ 720p 3-step**, scored in FP32 with `openai/clip-vit-large-patch14` ([raw JSON](docs/quality_eval_30prompts.json)):
+```bash
+git clone https://github.com/saurabhghatnekar/open-vsqa.git
+cd open-vsqa
+pip install --no-build-isolation -e .
+pytest -v tests/test_universal_nvfp4.py   # 12/12 unit tests (d=64/128, causal, GQA, sparse, DC outliers)
+```
 
-- **Paired Speedup:** **`2.001× ± 0.004×`** @ 480p 4-step (`2.766 s` vs `5.532 s`) and **`2.043×`** @ 720p 3-step (`7.553 s` vs `15.436 s`).
-- **Semantic & Temporal Parity (Statistically Tied with Exact BF16):** CLIP Text-Image `28.447` vs `28.632` ($\Delta = -0.185 \pm 0.371$, $t = -0.98$, 14/30 wins; 720p `28.562` vs `28.568`), CLIP Temporal Adj `98.30` vs `98.39` ($t = -0.76$), CLIP Image-Image similarity **`95.75`** (480p) / **`97.81`** (720p), Temporal Flicker `10.12` vs `10.13` ($t = -0.08$; 720p `11.68` vs `12.84`). Long `122–130`-token prompts show zero pad-fold degradation ($\Delta\text{CLIP-T2I} = -0.109$, `1.99–2.04×` speedup).
-- **Honest Quantization Nuance:** Pixel-aligned SSIM is `0.386` (expected chaotic 160-layer diffusion ODE shift despite twin-like frames), and mean Laplacian sharpness variance is **`0.948 ± 0.028`** (`-5.2%`, $t = -3.70$) — a subtle, measurable smoothing fingerprint of 4-bit `Per-64 P` quantization (`v5`). Users wanting maximum micro-texture crispness can switch to `v0` (`Per-16 P`, `+0.17 s` @ 720p).
+```python
+import torch, open_vsqa
 
-![30-Prompt 8-Category Quality Grid](docs/quality_30prompt_grid.png)
+# Drop-in BF16/FP16 universal attention: d in {64, 128}, native GQA/MQA, arbitrary N, causal or sparse!
+q = torch.randn(1, 32, 65536, 128, dtype=torch.bfloat16, device="cuda")
+k = torch.randn(1, 8,  65536, 128, dtype=torch.bfloat16, device="cuda")
+v = torch.randn(1, 8,  65536, 128, dtype=torch.bfloat16, device="cuda")
+
+out = open_vsqa.attention(q, k, v, is_causal=True, p_scale_mode=64)  # 867 TFLOPS @ 64K, 890 TFLOPS @ 128K!
+```
 
 ---
 
-## Core Kernel & Systems Architecture
+## Headline Verified Benchmarks (Matched `CUDA 12.8 / PyTorch 2.11.0+cu128`)
 
-1. **Native Blackwell `sm_120a` NVFP4 Sparse Attention (`kernels/vsqa_sm120.cu`):**
-   - Inline PTX `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` (`16,384` FLOPs/instruction), `4 warps × 2 Q-tiles/warp` KV register reuse (`248` regs/thread, `0 B` spills, `2 CTAs/SM`), bank-conflict-free SMEM strides (`K_STRIDE_B = 80`, `V_STRIDE_B = 48`), single-barrier 3-stage `cp.async.cg` ring buffer (`36 KB`/CTA), `LOG2(6)` FMA score-domain softmax with `P_SCALE_BOOST = 256.0`, register-only quad transposition (`transpose_quad_4bytes`), and a register-fused `+V_mean` + `SWIZZLE_32_4_4` NVFP4 epilogue (`875.8 TFLOPS` on RTX 5090 w/ `CUDA 13.2` `-gencode=arch=compute_120a,code=sm_120a`; `892–915 TFLOPS` on PRO 6000).
-2. **Exact Single-Pass Smooth-K/Smooth-V + Zero-Roundtrip DiT Fusions (`kernels/dit_ops_sm120.cu`):**
-   - Stratified jittered stride-8 shift estimation (`t = s*8 + ((k_chunk + s) & 7)`, zero RoPE aliasing) + 1-pass RMSNorm/RoPE/Smooth-K/Pack (`-188 GB` `K_rot` HBM traffic, bit-identical `K_pool64` routing).
-   - Exact log-weighted pad-folded cross-attention folding `512` UMT5 tokens down to `seq_len + 1` with additive logit bias $+\ln(512 - \text{seq\_len})$ (`L_pad ∈ {64, 128, 256, 512}`), read-only `307 KB` `inv_rms[N]`, and fused `SWIZZLE_32_4_4` output (`-401.8 ms`, `mm_cos = 0.999455`).
-   - In-place fused Residual + AdaLN/LayerNorm + `SWIZZLE_32_4_4` NVFP4 quantization (`-283 GB` HBM traffic, `100.0%` bit-exact).
-3. **32 GB Consumer VRAM Engineering (`engine/lightwan22_engine.py`):**
-   - Fits both 14B NVFP4 experts (`16.32 GB` static) + activations + streaming `TAEHV` (`parallel=False` on `< 48 GB` VRAM) + active-token CPU UMT5 inside **`25.53 GB / 31.36 GB`** peak VRAM with zero expert swapping.
+### 1. Universal Standalone BF16-in/BF16-out Attention (`9/9` Wins across `d=64` & `d=128`, `RTX PRO 6000`)
+
+Every measurement includes **end-to-end online `Smooth-K/V` + NVFP4 quantization + attention** in a single C++ call (`open_vsqa.attention`):
+
+| Workload | `Open-VSQA v0.2` (E2E) | `SageAttention2++` (8-bit) | `SageAttention3` (FP4) | `BF16 FA2` | **vs. FA2 / Sage2 / Sage3** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`CogVideoX` (`d=64`, `17.8K` unaligned)** | **`3.775 ms (642.9 T)`** | `4.691 ms` | `5.314 ms` | `6.913 ms` | **`1.83×` / `1.24×` / `1.41×`** |
+| **Causal GQA (`d=64`, `32K`, `32:8`)** | **`6.682 ms (658.2 T)`** | `7.464 ms` | `10.381 ms` | `11.871 ms` | **`1.78×` / `1.12×` / `1.55×`** |
+| **Causal GQA (`d=64`, `64K`, `32:8`)** | **`24.949 ms (705.1 T)`** | `29.681 ms` | `37.544 ms` | `47.954 ms` | **`1.92×` / `1.19×` / `1.50×`** |
+| **`FLUX-12B` 2048p (`d=128`, `16.6K`)** | **`4.504 ms (755.5 T)`** | `5.847 ms` | `5.404 ms` | `10.025 ms` | **`2.23×` / `1.30×` / `1.20×`** |
+| **`Wan2.1` 480p (`d=128`, `25.1K`)** | **`5.198 ms (744.0 T)`** | `6.588 ms` | `5.603 ms` | `11.123 ms` | **`2.14×` / `1.27×` / `1.08×`** |
+| **`Llama-3-8B` 8K Causal (`d=128`, `32:8`)** | **`0.977 ms (562.9 T)`** | `1.237 ms` | `1.483 ms` | `1.936 ms` | **`1.98×` / `1.27×` / `1.52×`** |
+| **`Llama-3-8B` 32K Causal (`d=128`, `32:8`)** | **`11.023 ms (798.0 T)`** | `13.934 ms` | `14.342 ms` | `25.372 ms` | **`2.30×` / `1.26×` / `1.30×`** |
+| **`Llama-3-8B` 64K Causal (`d=128`, `32:8`)** | **`40.570 ms (867.2 T)`** | `55.074 ms` | `52.696 ms` | `100.107 ms` | **`2.47×` / `1.36×` / `1.30×`** |
+| **`Llama-3-8B` 128K Causal (`d=128`, `32:8`)** | **`158.160 ms (889.8 T)`** | `216.223 ms` | `202.370 ms` (`+26.3 GB`!) | `398.650 ms` | **`2.52×` / `1.37×` / `1.28×`** |
+
+### 2. Real End-to-End 128K LLMs (`Qwen2.5-7B-Instruct` & `Meta-Llama-3.1-8B-Instruct`, 100% Layers FP4)
+
+- **`Meta-Llama-3.1-8B-Instruct` (Native 128K, 32/32 layers FP4):** **`4/4` (100%) NIAH (`8K–128K`)**, **`10.96 s` vs. `18.42 s` FA2 (`1.68×` full-model E2E 128K prefill speedup; faster than `Sage2++` `12.60 s`)**, WikiText-2 PPL `7.19` vs. `6.75` BF16 (vs. `Sage3` `28.51` and `XID 13` hardware crash at `128K`).
+- **`Qwen/Qwen2.5-7B-Instruct` (YaRN 128K, 28/28 layers FP4):** **`19/20` (95%) across a 5-depth × 4-length NIAH heatmap** — **`5/5` (100%) across all 5 depths at 128K (`9.29 s` vs. `15.06 s` = `1.62×` E2E)**; Native WikiText-2 PPL **`5.822` vs. `5.764` BF16 (`+0.057`, `<1%`)**, whereas removing `Smooth-K` explodes PPL `473×` to `2,725.5` (`Sage3`: `125.9` PPL, `0/4` NIAH, `XID 13` crash at `128K`).
+
+![20-Cell Qwen2.5-7B NIAH Heatmap & v0.2 Universal Speedups](docs/figures/fig7_niah_heatmap_and_d64.png)
+
+### 3. Zero-Offload 14B Video Diffusion on Physical 32 GB `RTX 5090` & `RTX PRO 6000`
+
+Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PRO 6000; `878.0 / 855.0 TFLOPS` on RTX 5090, `94%` dense efficiency down to `95%` sparsity), zero-roundtrip `SWIZZLE_32_4_4` epilogues, log-weighted pad-folded cross-attention (`seq_len ≤ 255`), and weight-only `FP8 UMT5-XXL` (`5.30 GB`):
+
+| Engine (`LightWan2.2-A14B` + `FP8 UMT5` + `TAEHV`) | Physical GPU | Res / Steps | 100% GPU-Resident? | DiT Only | Real E2E | Key Comparison |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| Dense BF16 FA2 | PRO 6000 (96G) | 720p / 3 | Yes | `52.08 s` | `52.48 s` | Baseline (`1.0×`) |
+| Official `SageAttention3` (FP4 Dense) | PRO 6000 (96G) | 720p / 3 | Yes | `30.38 s` | `30.78 s` | `1.71×` |
+| Fair Native Triton BF16 SLA (`90%` sp.) | PRO 6000 (96G) | 720p / 3 | Yes | `15.04 s` | `15.44 s` | `3.40×` |
+| **`Open-VSQA v7` (Zero-Offload)** | **PRO 6000 (96G)** | **720p / 3** | **Yes** | **`7.12 s`** | **`7.52 s`** (`7.31s` PT2.15) | **`4.09×` vs. Sage3 · `2.11×` DiT vs. Triton** |
+| Official `SageAttention3` (FP4 Dense) | RTX 5090 (32G) | 720p / 3 | **OOM** | *OOMs even w/ UMT5 evicted (`+6.87 GiB` $\delta_s$)* | — | Fails on 32 GB |
+| Fair Native Triton BF16 SLA (`90%` sp.) | RTX 5090 (32G) | 720p / 3 | No (evict) | `17.41 s` | `17.88 s`* | Required evicting UMT5 |
+| JetDiffusion (Closed SOTA, Table 8) | RTX 5090 (32G) | 720p / 3 | — | — | `11.64 s` | Closed reference |
+| **`Open-VSQA v7` (Zero-Offload)** | **RTX 5090 (32G)** | **720p / 3** | **Yes (`30.01 GB`)** | **`7.49 s`** | **`7.995 s`** | **`1.45×` vs. Jet · `2.32×` DiT vs. Triton** |
+| **`Open-VSQA v7` (Zero-Offload)** | **RTX 5090 (32G)** | **720p / 4** | **Yes (`30.01 GB`)** | **`10.10 s`** | **`10.595 s`** | **Beats Jet 3-step at 4 steps** |
+| **`Open-VSQA v7` (Zero-Offload)** | **RTX 5090 (32G)** | **480p / 4 / 3** | **Yes** | `2.80 / 2.10 s` | **`3.003 / 2.319 s`** | **`1.27×` / `1.64×` real-time (`20–26 fps`)** |
+
+![Physical RTX 5090 720p 3-Step Visual Parity](docs/rtx5090_720p_fp8_v7_vs_bf16.png)
+
+### 4. 180-Video Sharpness-Recovery + Multi-Architecture Zero-Shot E2E (`Wan2.1`, `CogVideoX d=64`, `FLUX-12B`)
+
+- **Solving `E2M1` High-Frequency Damping (`30 prompts × 6 configs = 180 14B videos`):** Keeping just the **final 10 of 160 total DiT layers (`6.25%` BF16 SLA, `hybrid_s4_last10`)** cuts Tenengrad Sobel damping in half (`0.923 → 0.962`), restores Laplacian to `0.996`, and achieves the **highest official VBench LAION-Aesthetic V2 (`6.031`) and CLIP-B Background (`97.71`)** across all 6 configs at `2.944 s` (`1.89×` vs. BF16 SLA, `1.29×` real-time).
+- **Zero-Shot Drop-In E2E across 3 DiT Families:** Pure 100% FP4 `Open-VSQA` beats pure `SageAttention3` on `Wan2.1-1.3B` (`+5.17 dB` PSNR, `+8.81` CLIP-I2I — beating `Hybrid Sage2++/Sage3` on CLIP-T2I & DINOv2), `CogVideoX-2b` (`d=64`, `+1.10 dB` PSNR, `0.998×` Tenengrad), and `FLUX-12B MMDiT` (`2048p`, highest CLIP-T2I `30.14`).
+
+---
+
+## Double-Blind Human A/B Evaluation Tool
+
+We include a zero-dependency local double-blind A/B video evaluation server ([scripts/human_ab_study.py](scripts/human_ab_study.py)) with synchronized loop playback, randomized Left/Right hiding, and exact two-sided binomial $p$-value + Wilson 95% CI + LaTeX table export:
+
+```bash
+python3 scripts/human_ab_study.py --bundle-dir data/human_ab/human_ab_pairs --port 8765
+python3 scripts/human_ab_study.py --bundle-dir data/human_ab/human_ab_pairs --analyze
+```
+
+---
+
+## Repository Layout
+
+- `open_vsqa/__init__.py`, `setup.py`, `pyproject.toml` — `pip`-installable universal Blackwell NVFP4 attention package (AOT + JIT fallback).
+- `kernels/vsqa_sm120.cu` — Native `sm_120a` NVFP4 sparse & universal causal/GQA/dense kernels (`d ∈ {64, 128}`, `v5/v6/v7` + `vsqa_universal_nvfp4` + `open_vsqa_forward_bf16`).
+- `kernels/dit_ops_sm120.cu` — Zero-roundtrip DiT fusions (in-place Residual+AdaLN+NVFP4, stride-8 1-pass Smooth-K/V, pad-folded cross-attention).
+- `engine/lightwan22_engine.py` — Full 14B zero-offload engine (`FP8 UMT5-XXL`, `hybrid_s4_last10` selective BF16 hook, streaming `TAEHV`).
+- `tests/test_universal_nvfp4.py` — 12-case `pytest` accuracy & correctness suite.
+- `scripts/generate_paper_figures.py` — Reproducible matplotlib script regenerating all 7 vector PDF/PNG figures in `docs/figures/`.
+- `scripts/human_ab_study.py` — Local double-blind human A/B video preference server & exact binomial analyzer.
+- `docs/track_b_*.json` — Complete raw benchmark JSONs across physical RTX 5090 and RTX PRO 6000.
 
 ---
 
@@ -67,38 +109,3 @@ Evaluated via `modal_quality_eval.py` comparing `Open-VSQA v7` vs fair native Tr
 
 - **Live Stream:** https://ghatnekar-saurabh--stream-renders-itself-live-jetstreams-e40ab9.us-east.modal.run
 - **Side-by-Side Race & Benchmark:** https://ghatnekar-saurabh--stream-renders-itself-live-jetstreams-e40ab9.us-east.modal.run/#compare
-
-*(Serverless Modal deployment on `1× RTX-PRO-6000` with `max_containers=1` and `scaledown_window=120` — auto-scales to \$0/hr when idle.)*
-
----
-
-## Repository Layout
-
-- `kernels/vsqa_sm120.cu` — Native `sm_120a` NVFP4 sparse attention (`Open-VSQA v5A / v6 / v7`, `Per-16 / Per-32 / Per-64 P`, register-fused Smooth-V + `SWIZZLE_32_4_4` epilogue).
-- `kernels/dit_ops_sm120.cu` — Fused Blackwell DiT ops (in-place Residual+AdaLN+NVFP4, stratified stride-8 1-pass Smooth-K/V, pad-folded cross-attention + fused Q-RMSNorm, `SWIZZLE_32_4_4` quantizers).
-- `engine/lightwan22_engine.py` — Full 14B dual-expert `Open-VSQA v7` + fair native Triton `BF16 SLA` + `TAEHV` engine with automatic 32 GB consumer VRAM mode.
-- `engine/turbodiffusion_engine.py` — Official `TurboDiffusion-14B` (`TurboWan2.1-T2V-14B-720P`) baseline with zero-JIT-penalty pre-warming.
-- `bench_rtx5090.py` — Standalone physical `RTX 5090` benchmark harness (CUDA 12.8 & CUDA 13.2 `-gencode=arch=compute_120a,code=sm_120a`).
-- `modal_quality_eval.py` — 30-prompt (480p) + 4-prompt (720p) interleaved automated CLIP ViT-L/14 + signal quality harness.
-- `modal_bench_720p_exp.py` — 120-layer stage profiler, kernel variant racer, and visual parity runner on Modal.
-- `modal_stream_app.py` + `web/index.html` — Live self-rendering fMP4 streaming server & ping-pong web player + `#compare` race UI.
-- `docs/*.json`, `docs/*.png` — Raw physical RTX 5090 & 34-clip quality benchmark artifacts and visual comparison grids.
-- `WORKLOG.md` — Full chronological measurement-backed engineering log.
-
----
-
-## Quick Reproduction Commands
-
-```bash
-# 1. Standalone Physical RTX 5090 Benchmark (32 GB VRAM, 720p & 480p vs Fair Triton BF16 SLA)
-python3 bench_rtx5090.py
-
-# 2. 120-Layer Stage Profiler & 720p Benchmark on Modal (RTX PRO 6000)
-modal run modal_bench_720p_exp.py
-
-# 3. 34-Clip Automated CLIP + Signal Quality Audit (Open-VSQA v7 vs Fair Triton BF16 SLA)
-modal run modal_quality_eval.py
-
-# 4. Deploy Live Self-Rendering Stream Web App (auto-scales to zero)
-modal deploy modal_stream_app.py
-```

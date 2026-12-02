@@ -358,48 +358,50 @@ def make_fig4(sage3, rtx5090):
     save_fig(fig, "fig4_e2e_and_memory_wall")
 
 
-def make_fig5(llm_data):
-    """Fig 5: (a) 128K Causal LLM Prefill Throughput (8K->128K); (b) Quadratic O(N^2) delta_s VRAM Explosion vs O(Hd) Smooth-K/V."""
+def make_fig5(llm_data, optc_data):
+    """Fig 5: (a) 128K Causal LLM Prefill Throughput (v0.2 fused C++ 889.8 TFLOPS); (b) Quadratic O(N^2) delta_s VRAM Explosion."""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.2, 2.95), constrained_layout=True)
 
-    rows = [r for r in llm_data["llm_128k_microbench"] if r["label"].startswith("Llama3-8B_")]
-    ns = [r["N"] / 1024.0 for r in rows]  # 8, 16, 32, 64, 128
-    vsqa_tf = [r["vsqa_e2e_tflops"] for r in rows]
-    s3_tf   = [r["sage3_tflops"] for r in rows]
-    s2_tf   = [r["sage2_tflops"] for r in rows]
-    fa_tf   = [r["fa2_tflops"] for r in rows]
+    # Panel (a): Pure v0.2 single-call C++ measurements across 8K, 32K, 64K, 128K (zero mixing of v0.1/v0.2!)
+    optc_rows = [r for r in optc_data["d64_and_fused_microbench"] if r["label"].startswith("Llama3-8B_")]
+    x1 = np.arange(len(optc_rows))
+    x1_labels = ["8K", "32K", "64K", "128K"]
+    flops_l = [2.0 * r["Hq"] * r["N"] * r["N"] * r["D"] for r in optc_rows]
+    vsqa_tf = [r["vsqa_p64_bn128_tflops"] for r in optc_rows]
+    s3_tf   = [f / (r["sage3_ms"] * 1e9) for f, r in zip(flops_l, optc_rows)]
+    s2_tf   = [f / (r["sage2_ms"] * 1e9) for f, r in zip(flops_l, optc_rows)]
+    fa_tf   = [f / (r["fa2_ms"] * 1e9)   for f, r in zip(flops_l, optc_rows)]
 
-    x = np.arange(len(ns))
-    xlabels = ["8K", "16K", "32K", "64K", "128K"]
+    ax1.plot(x1, vsqa_tf, "^-", color=C_VSQA, lw=2.2, ms=6.2, label="Open-VSQA v0.2 (FP4, native GQA)")
+    ax1.plot(x1, s3_tf, "D-.", color=C_SAGE3, lw=1.6, ms=4.8, label="Official SageAttention3 (FP4, repeat KV)")
+    ax1.plot(x1, s2_tf, "s--", color=C_TRITON, lw=1.6, ms=4.8, label="Official SageAttention2++ (INT8/FP8)")
+    ax1.plot(x1, fa_tf, "o:", color=C_FA2, lw=1.5, ms=4.5, label="PyTorch BF16 FA2 (native GQA)")
 
-    ax1.plot(x, vsqa_tf, "^-", color=C_VSQA, lw=2.1, ms=6.0, label="Open-VSQA Universal (FP4, native GQA)")
-    ax1.plot(x, s3_tf, "D-.", color=C_SAGE3, lw=1.6, ms=4.8, label="Official SageAttention3 (FP4, repeat KV)")
-    ax1.plot(x, s2_tf, "s--", color=C_TRITON, lw=1.6, ms=4.8, label="Official SageAttention2++ (INT8/FP8)")
-    ax1.plot(x, fa_tf, "o:", color=C_FA2, lw=1.5, ms=4.5, label="PyTorch BF16 FA2 (native GQA)")
-
-    ax1.annotate("762.6 TFLOPS\n(2.20$\\times$ FA2, 1.18$\\times$ Sage2)",
-                 xy=(4, vsqa_tf[-1]), xytext=(3.32, 845),
-                 fontsize=6.3, fontweight="bold", color=C_VSQA, ha="center",
+    ax1.annotate("889.8 TFLOPS!\n(2.52$\\times$ FA2, 1.37$\\times$ Sage2,\n1.28$\\times$ Sage3)",
+                 xy=(3, vsqa_tf[-1]), xytext=(2.42, 955),
+                 fontsize=5.9, fontweight="bold", color=C_VSQA, ha="center",
                  arrowprops=dict(arrowstyle="->", color=C_VSQA, lw=0.85))
 
-    # Crisp Qwen2.5-7B 128K E2E callout box in lower-right whitespace
-    ax1.text(0.41, 0.04,
-             "Qwen2.5-7B E2E (28/28 layers):\n"
-             "• Open-VSQA: 4/4 NIAH (128K: 9.94s, 1.53$\\times$)\n"
-             "• WT2 PPL: 5.82 vs 5.76 BF16 (+0.06)\n"
-             "• SageAttn3: 0/4 NIAH, XID-13 crash @ 128K",
-             transform=ax1.transAxes, fontsize=5.7, va="bottom", ha="left",
+    ax1.text(0.35, 0.04,
+             "Dual-LLM 128K E2E (All Layers FP4):\n"
+             "• Llama-3.1-8B: 4/4 NIAH (10.96s, 1.68$\\times$)\n"
+             "• Qwen2.5-7B: 19/20 NIAH (9.29s, 1.62$\\times$)\n"
+             "• SageAttn3: XID-13 crash @ 128K on BOTH!",
+             transform=ax1.transAxes, fontsize=5.5, va="bottom", ha="left",
              bbox=dict(boxstyle="round,pad=0.35", fc="#f8fafc", ec="#94a3b8", lw=0.7))
 
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(xlabels)
+    ax1.set_xticks(x1)
+    ax1.set_xticklabels(x1_labels)
     ax1.set_xlabel("Causal Sequence Length $N$ (Llama-3-8B GQA 32:8, $d=128$)")
     ax1.set_ylabel("End-to-End Attention Throughput (TFLOPS)")
     ax1.set_title("(a) 128K-Context Causal LLM Prefill Throughput")
-    ax1.set_ylim(180, 955)
-    ax1.legend(loc="upper left", frameon=True, framealpha=0.95, edgecolor="#cccccc", fontsize=5.9)
+    ax1.set_ylim(175, 1120)
+    ax1.legend(loc="upper left", frameon=True, framealpha=0.95, edgecolor="#cccccc", fontsize=5.7)
 
     # Panel (b): Extra Attention Workspace VRAM (GB) — Quadratic O(N^2) vs Linear O(N) + O(Hd)
+    rows = [r for r in llm_data["llm_128k_microbench"] if r["label"].startswith("Llama3-8B_")]
+    x = np.arange(len(rows))
+    xlabels = ["8K", "16K", "32K", "64K", "128K"]
     vsqa_gb = [r["vsqa_extra_vram_gb"] for r in rows]
     s3_gb   = [r["sage3_extra_vram_gb"] for r in rows]
     s2_gb   = [r["sage2_extra_vram_gb"] for r in rows]
@@ -506,6 +508,82 @@ def make_fig6(tier2, nonwan):
     save_fig(fig, "fig6_sharpness_recovery_and_nonwan")
 
 
+def make_fig7(optc_data):
+    """Fig 7: (a) Qwen2.5-7B 20-Cell 128K NIAH Heatmap; (b) Open-VSQA v0.2 Universal 9/9 Win Sweep (d=64 3-CTA/SM & d=128)."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.2, 2.95), constrained_layout=True)
+
+    # Panel (a): 20-cell NIAH Heatmap (5 depths x 4 lengths)
+    hm = optc_data["qwen25_7b_20cell_niah_heatmap"]
+    lens = ["8192", "32768", "65536", "128000"]
+    deps = ["10%", "30%", "50%", "70%", "90%"]
+    grid = np.zeros((len(deps), len(lens)), dtype=float)
+    for j, ln in enumerate(lens):
+        for i, dp in enumerate(deps):
+            grid[i, j] = 1.0 if hm["open_vsqa_p64"][ln][dp]["hit"] else 0.0
+
+    from matplotlib.colors import ListedColormap
+    cmap = ListedColormap(["#FDE047", "#16A34A"])  # amber for 1-digit miss, vivid emerald for exact 6-digit pass
+    ax1.imshow(grid, cmap=cmap, vmin=0, vmax=1, aspect="auto")
+    for i in range(len(deps)):
+        for j in range(len(lens)):
+            cell = hm["open_vsqa_p64"][lens[j]][deps[i]]
+            txt = "PASS" if cell["hit"] else "5/6 dig"
+            col = "white" if cell["hit"] else "#78350F"
+            ax1.text(j, i, txt, ha="center", va="center", fontsize=6.6, fontweight="bold", color=col)
+
+    ax1.set_xticks(np.arange(len(lens)))
+    ax1.set_xticklabels(["8K\n(0.37s)", "32K\n(1.68s)", "64K\n(3.84s)", "128K\n(9.29s, 1.62$\\times$)"], fontsize=6.7)
+    ax1.set_yticks(np.arange(len(deps)))
+    ax1.set_yticklabels(deps, fontsize=7.0)
+    ax1.set_xlabel("Context Length (Qwen2.5-7B, All 28 Layers FP4)")
+    ax1.set_ylabel("Needle Document Depth")
+    ax1.set_title("(a) 20-Cell NIAH Heatmap: 19/20 (5/5 @ 128K)")
+    ax1.grid(False)
+    for s in ax1.spines.values():
+        s.set_visible(True)
+        s.set_color("#334155")
+    # Crisp gridlines between cells
+    ax1.set_xticks(np.arange(-0.5, len(lens), 1), minor=True)
+    ax1.set_yticks(np.arange(-0.5, len(deps), 1), minor=True)
+    ax1.grid(which="minor", color="white", linestyle="-", linewidth=1.6)
+    ax1.tick_params(which="minor", bottom=False, left=False)
+
+    # Panel (b): Open-VSQA v0.2 Universal Speedups (9/9 Wins across d=64 & d=128!)
+    bm = {r["label"]: r for r in optc_data["d64_and_fused_microbench"]}
+    picks = [
+        ("CogVideoX_d64_17.8K_bidir", "CogVideoX\nd=64 17.8K"),
+        ("d64_64K_causal_GQA",        "Causal GQA\nd=64 64K"),
+        ("FLUX_2048p_d128_bidir",     "FLUX 2K\nd=128 16.6K"),
+        ("Wan2.1_480p_d128_bidir",    "Wan2.1\nd=128 25.1K"),
+        ("Llama3-8B_64K_causal",      "Llama-3\nd=128 64K"),
+        ("Llama3-8B_128K_causal",     "Llama-3\nd=128 128K"),
+    ]
+    x2 = np.arange(len(picks))
+    w = 0.25
+    vs_fa2   = [bm[k]["best_vs_fa2"]   for k, _ in picks]
+    vs_sage2 = [bm[k]["best_vs_sage2"] for k, _ in picks]
+    vs_sage3 = [bm[k]["best_vs_sage3"] for k, _ in picks]
+
+    b1 = ax2.bar(x2 - w, vs_fa2,   w, color=C_VSQA,   edgecolor="#222", lw=0.4, label="vs. PyTorch BF16 FA2")
+    b2 = ax2.bar(x2,     vs_sage2, w, color=C_TRITON, edgecolor="#222", lw=0.4, label="vs. SageAttention2++ (8-bit)")
+    b3 = ax2.bar(x2 + w, vs_sage3, w, color=C_SAGE3,  edgecolor="#222", lw=0.4, label="vs. SageAttention3 (FP4)")
+    ax2.axhline(1.0, color="#374151", ls="--", lw=0.9)
+
+    for bars in (b1, b2, b3):
+        for r in bars:
+            h = r.get_height()
+            ax2.text(r.get_x() + r.get_width() / 2, h + 0.04, f"{h:.2f}$\\times$", ha="center", va="bottom", fontsize=5.1, fontweight="bold", rotation=90)
+
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels([lbl for _, lbl in picks], fontsize=6.1)
+    ax2.set_ylabel("Standalone BF16-in/out Speedup ($\\times$)")
+    ax2.set_title("(b) Open-VSQA v0.2 Beats All Baselines (d=64 & d=128)")
+    ax2.set_ylim(0, 3.05)
+    ax2.legend(loc="upper left", frameon=True, framealpha=0.95, edgecolor="#cccccc", fontsize=5.7)
+
+    save_fig(fig, "fig7_niah_heatmap_and_d64")
+
+
 def main():
     scaling = load_json("track_b_fp8_and_scaling.json")
     pareto = load_json("track_b_pareto_vbench.json")
@@ -515,14 +593,16 @@ def main():
     llm_data = load_json("track_b_tier1_llm_128k.json")
     tier2 = load_json("track_b_tier2_sharpness_vbench.json")
     nonwan = load_json("track_b_tier1_nonwan_e2e.json")
+    optc = load_json("track_b_tier3_option_c.json")
 
     make_fig1(scaling, sage3, rtx5090)
     make_fig2(pareto)
     make_fig3(scaling, sage3, wan13b, rtx5090)
     make_fig4(sage3, rtx5090)
-    make_fig5(llm_data)
+    make_fig5(llm_data, optc)
     make_fig6(tier2, nonwan)
-    print("All 6 Track B + Tier 1/2 publication figures generated successfully!")
+    make_fig7(optc)
+    print("All 7 publication figures generated successfully!")
 
 
 if __name__ == "__main__":

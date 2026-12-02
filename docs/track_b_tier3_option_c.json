@@ -1,0 +1,716 @@
+{
+  "hardware": {
+    "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "sm_count": 188,
+    "torch": "2.11.0+cu128"
+  },
+  "package_ci": {
+    "pip_install_s": 100.7,
+    "pytest_passed": true
+  },
+  "d64_and_fused_microbench": [
+    {
+      "label": "CogVideoX_d64_17.8K_bidir",
+      "Hq": 30,
+      "Hkv": 30,
+      "N": 17776,
+      "D": 64,
+      "causal": false,
+      "vsqa_p64_bn128_ms": 4.772,
+      "vsqa_p64_bn128_tflops": 508.5,
+      "vsqa_p16_bn128_ms": 5.597,
+      "vsqa_p64_bn64_3cta_ms": 3.775,
+      "vsqa_p64_bn64_3cta_tflops": 642.9,
+      "fa2_ms": 6.913,
+      "sage2_ms": 4.691,
+      "sage3_ms": 5.314,
+      "best_vs_fa2": 1.83,
+      "best_vs_sage2": 1.24,
+      "best_vs_sage3": 1.41
+    },
+    {
+      "label": "d64_32K_causal_GQA",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 32768,
+      "D": 64,
+      "causal": true,
+      "vsqa_p64_bn128_ms": 8.312,
+      "vsqa_p64_bn128_tflops": 529.1,
+      "vsqa_p16_bn128_ms": 9.416,
+      "vsqa_p64_bn64_3cta_ms": 6.682,
+      "vsqa_p64_bn64_3cta_tflops": 658.2,
+      "fa2_ms": 11.871,
+      "sage2_ms": 7.464,
+      "sage3_ms": 10.381,
+      "best_vs_fa2": 1.78,
+      "best_vs_sage2": 1.12,
+      "best_vs_sage3": 1.55
+    },
+    {
+      "label": "d64_64K_causal_GQA",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 65536,
+      "D": 64,
+      "causal": true,
+      "vsqa_p64_bn128_ms": 29.84,
+      "vsqa_p64_bn128_tflops": 589.5,
+      "vsqa_p16_bn128_ms": 35.832,
+      "vsqa_p64_bn64_3cta_ms": 24.949,
+      "vsqa_p64_bn64_3cta_tflops": 705.1,
+      "fa2_ms": 47.954,
+      "sage2_ms": 29.681,
+      "sage3_ms": 37.544,
+      "best_vs_fa2": 1.92,
+      "best_vs_sage2": 1.19,
+      "best_vs_sage3": 1.5
+    },
+    {
+      "label": "FLUX_2048p_d128_bidir",
+      "Hq": 24,
+      "Hkv": 24,
+      "N": 16640,
+      "D": 128,
+      "causal": false,
+      "vsqa_p64_bn128_ms": 4.504,
+      "vsqa_p64_bn128_tflops": 755.5,
+      "vsqa_p16_bn128_ms": 4.625,
+      "vsqa_p64_bn64_3cta_ms": null,
+      "vsqa_p64_bn64_3cta_tflops": null,
+      "fa2_ms": 10.025,
+      "sage2_ms": 5.847,
+      "sage3_ms": 5.404,
+      "best_vs_fa2": 2.23,
+      "best_vs_sage2": 1.3,
+      "best_vs_sage3": 1.2
+    },
+    {
+      "label": "Wan2.1_480p_d128_bidir",
+      "Hq": 12,
+      "Hkv": 12,
+      "N": 25088,
+      "D": 128,
+      "causal": false,
+      "vsqa_p64_bn128_ms": 5.198,
+      "vsqa_p64_bn128_tflops": 744.0,
+      "vsqa_p16_bn128_ms": 5.275,
+      "vsqa_p64_bn64_3cta_ms": null,
+      "vsqa_p64_bn64_3cta_tflops": null,
+      "fa2_ms": 11.123,
+      "sage2_ms": 6.588,
+      "sage3_ms": 5.603,
+      "best_vs_fa2": 2.14,
+      "best_vs_sage2": 1.27,
+      "best_vs_sage3": 1.08
+    },
+    {
+      "label": "Llama3-8B_8K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 8192,
+      "D": 128,
+      "causal": true,
+      "vsqa_p64_bn128_ms": 0.977,
+      "vsqa_p64_bn128_tflops": 562.9,
+      "vsqa_p16_bn128_ms": 1.015,
+      "vsqa_p64_bn64_3cta_ms": null,
+      "vsqa_p64_bn64_3cta_tflops": null,
+      "fa2_ms": 1.936,
+      "sage2_ms": 1.237,
+      "sage3_ms": 1.483,
+      "best_vs_fa2": 1.98,
+      "best_vs_sage2": 1.27,
+      "best_vs_sage3": 1.52
+    },
+    {
+      "label": "Llama3-8B_32K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 32768,
+      "D": 128,
+      "causal": true,
+      "vsqa_p64_bn128_ms": 11.023,
+      "vsqa_p64_bn128_tflops": 798.0,
+      "vsqa_p16_bn128_ms": 11.45,
+      "vsqa_p64_bn64_3cta_ms": null,
+      "vsqa_p64_bn64_3cta_tflops": null,
+      "fa2_ms": 25.372,
+      "sage2_ms": 13.934,
+      "sage3_ms": 14.342,
+      "best_vs_fa2": 2.3,
+      "best_vs_sage2": 1.26,
+      "best_vs_sage3": 1.3
+    },
+    {
+      "label": "Llama3-8B_64K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 65536,
+      "D": 128,
+      "causal": true,
+      "vsqa_p64_bn128_ms": 40.57,
+      "vsqa_p64_bn128_tflops": 867.2,
+      "vsqa_p16_bn128_ms": 43.175,
+      "vsqa_p64_bn64_3cta_ms": null,
+      "vsqa_p64_bn64_3cta_tflops": null,
+      "fa2_ms": 100.107,
+      "sage2_ms": 55.074,
+      "sage3_ms": 52.696,
+      "best_vs_fa2": 2.47,
+      "best_vs_sage2": 1.36,
+      "best_vs_sage3": 1.3
+    },
+    {
+      "label": "Llama3-8B_128K_causal",
+      "Hq": 32,
+      "Hkv": 8,
+      "N": 131072,
+      "D": 128,
+      "causal": true,
+      "vsqa_p64_bn128_ms": 158.16,
+      "vsqa_p64_bn128_tflops": 889.8,
+      "vsqa_p16_bn128_ms": 171.946,
+      "vsqa_p64_bn64_3cta_ms": null,
+      "vsqa_p64_bn64_3cta_tflops": null,
+      "fa2_ms": 398.65,
+      "sage2_ms": 216.223,
+      "sage3_ms": 202.37,
+      "best_vs_fa2": 2.52,
+      "best_vs_sage2": 1.37,
+      "best_vs_sage3": 1.28
+    }
+  ],
+  "qwen25_7b_20cell_niah_heatmap": {
+    "lengths": [
+      8192,
+      32768,
+      65536,
+      128000
+    ],
+    "depths": [
+      0.1,
+      0.3,
+      0.5,
+      0.7,
+      0.9
+    ],
+    "open_vsqa_p64": {
+      "8192": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 5.35,
+          "peak_gb": 15.77,
+          "ans": "194827.Human",
+          "layers": 28
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 0.367,
+          "peak_gb": 15.77,
+          "ans": "285930.Human",
+          "layers": 28
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 0.366,
+          "peak_gb": 15.77,
+          "ans": "374615\nYou are",
+          "layers": 28
+        },
+        "70%": {
+          "hit": true,
+          "prefill_s": 0.367,
+          "peak_gb": 15.77,
+          "ans": "461928\nYou are",
+          "layers": 28
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 0.367,
+          "peak_gb": 15.77,
+          "ans": "592841\nYou are",
+          "layers": 28
+        }
+      },
+      "32768": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 1.672,
+          "peak_gb": 20.35,
+          "ans": "618293. The exact",
+          "layers": 28
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 1.686,
+          "peak_gb": 20.35,
+          "ans": "749102.Human",
+          "layers": 28
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 1.677,
+          "peak_gb": 20.35,
+          "ans": "832654\nYou are",
+          "layers": 28
+        },
+        "70%": {
+          "hit": true,
+          "prefill_s": 1.687,
+          "peak_gb": 20.35,
+          "ans": "950174\nYou are",
+          "layers": 28
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 1.679,
+          "peak_gb": 20.35,
+          "ans": "164829\n\nThe ocean",
+          "layers": 28
+        }
+      },
+      "65536": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 3.827,
+          "peak_gb": 26.46,
+          "ans": "273948\nYou are",
+          "layers": 28
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 3.842,
+          "peak_gb": 26.46,
+          "ans": "384059.Human",
+          "layers": 28
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 3.847,
+          "peak_gb": 26.46,
+          "ans": "495160.Human",
+          "layers": 28
+        },
+        "70%": {
+          "hit": false,
+          "prefill_s": 3.855,
+          "peak_gb": 26.46,
+          "ans": "506171\nHuman",
+          "layers": 28
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 3.855,
+          "peak_gb": 26.46,
+          "ans": "617382\n\nThe ocean",
+          "layers": 28
+        }
+      },
+      "128000": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 9.269,
+          "peak_gb": 38.1,
+          "ans": "728493.The",
+          "layers": 28
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 9.293,
+          "peak_gb": 38.1,
+          "ans": "839504. The exact",
+          "layers": 28
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 9.297,
+          "peak_gb": 38.1,
+          "ans": "940615\nThe ocean",
+          "layers": 28
+        },
+        "70%": {
+          "hit": true,
+          "prefill_s": 9.296,
+          "peak_gb": 38.1,
+          "ans": "152736. \n\nThe",
+          "layers": 28
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 9.294,
+          "peak_gb": 38.1,
+          "ans": "263847\nYou are",
+          "layers": 28
+        }
+      }
+    },
+    "fa2": {
+      "8192": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 0.386,
+          "peak_gb": 15.77,
+          "ans": "194827.Human",
+          "layers": 0
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 0.387,
+          "peak_gb": 15.77,
+          "ans": "285930. IMPORTANT ARCH",
+          "layers": 0
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 0.389,
+          "peak_gb": 15.77,
+          "ans": "374615.Human",
+          "layers": 0
+        },
+        "70%": {
+          "hit": true,
+          "prefill_s": 0.388,
+          "peak_gb": 15.77,
+          "ans": "461928\nYou are",
+          "layers": 0
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 0.386,
+          "peak_gb": 15.77,
+          "ans": "592841. IMPORTANT ARCH",
+          "layers": 0
+        }
+      },
+      "32768": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 2.028,
+          "peak_gb": 20.35,
+          "ans": "618293\nYou are",
+          "layers": 0
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 2.031,
+          "peak_gb": 20.35,
+          "ans": "749102. IMPORTANT ARCH",
+          "layers": 0
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 2.036,
+          "peak_gb": 20.35,
+          "ans": "832654.\nYou are",
+          "layers": 0
+        },
+        "70%": {
+          "hit": true,
+          "prefill_s": 2.039,
+          "peak_gb": 20.35,
+          "ans": "950174\nYou are",
+          "layers": 0
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 2.043,
+          "peak_gb": 20.35,
+          "ans": "164829\nYou are",
+          "layers": 0
+        }
+      },
+      "65536": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 5.321,
+          "peak_gb": 26.46,
+          "ans": "273948\nYou are",
+          "layers": 0
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 5.336,
+          "peak_gb": 26.46,
+          "ans": "384059\nYou are",
+          "layers": 0
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 5.336,
+          "peak_gb": 26.46,
+          "ans": "495160\nYou are",
+          "layers": 0
+        },
+        "70%": {
+          "hit": true,
+          "prefill_s": 5.345,
+          "peak_gb": 26.46,
+          "ans": "506271\nYou are",
+          "layers": 0
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 5.344,
+          "peak_gb": 26.46,
+          "ans": "617382\nYou are",
+          "layers": 0
+        }
+      },
+      "128000": {
+        "10%": {
+          "hit": true,
+          "prefill_s": 15.036,
+          "peak_gb": 38.1,
+          "ans": "728493\nYou are",
+          "layers": 0
+        },
+        "30%": {
+          "hit": true,
+          "prefill_s": 15.066,
+          "peak_gb": 38.1,
+          "ans": "839504\nYou are",
+          "layers": 0
+        },
+        "50%": {
+          "hit": true,
+          "prefill_s": 15.064,
+          "peak_gb": 38.1,
+          "ans": "940615\nYou are",
+          "layers": 0
+        },
+        "70%": {
+          "hit": true,
+          "prefill_s": 15.058,
+          "peak_gb": 38.1,
+          "ans": "152736.Human",
+          "layers": 0
+        },
+        "90%": {
+          "hit": true,
+          "prefill_s": 15.064,
+          "peak_gb": 38.1,
+          "ans": "263847\nYou are",
+          "layers": 0
+        }
+      }
+    },
+    "summary": {
+      "open_vsqa_p64_score": "19/20",
+      "fa2_score": "20/20"
+    }
+  },
+  "llama31_8b_ppl": {
+    "seq_4096": {
+      "fa2": {
+        "ppl": 6.7542,
+        "prefill_s": 0.624,
+        "layers": 0
+      },
+      "open_vsqa_no_smooth": {
+        "ppl": 7.1017,
+        "prefill_s": 0.203,
+        "layers": 32
+      },
+      "open_vsqa_p16": {
+        "ppl": 7.1873,
+        "prefill_s": 0.204,
+        "layers": 32
+      },
+      "open_vsqa_p64": {
+        "ppl": 10.6559,
+        "prefill_s": 0.205,
+        "layers": 32
+      },
+      "sage2": {
+        "ppl": 6.7596,
+        "prefill_s": 0.203,
+        "layers": 32
+      },
+      "sage3": {
+        "ppl": 28.5068,
+        "prefill_s": 0.212,
+        "layers": 32
+      }
+    },
+    "seq_8192": {
+      "fa2": {
+        "ppl": 7.1643,
+        "prefill_s": 0.463,
+        "layers": 0
+      },
+      "open_vsqa_no_smooth": {
+        "ppl": 7.5823,
+        "prefill_s": 0.444,
+        "layers": 32
+      },
+      "open_vsqa_p16": {
+        "ppl": 7.805,
+        "prefill_s": 0.445,
+        "layers": 32
+      },
+      "open_vsqa_p64": {
+        "ppl": 7.6782,
+        "prefill_s": 0.443,
+        "layers": 32
+      },
+      "sage2": {
+        "ppl": 7.1706,
+        "prefill_s": 0.451,
+        "layers": 32
+      },
+      "sage3": {
+        "ppl": 21.244,
+        "prefill_s": 0.465,
+        "layers": 32
+      }
+    }
+  },
+  "llama31_8b_niah": {
+    "ctx_8192": {
+      "fa2": {
+        "hit": true,
+        "prefill_s": 0.452,
+        "peak_gb": 16.88,
+        "ans": "849271. 849271. 849",
+        "layers": 0
+      },
+      "open_vsqa_p16": {
+        "hit": true,
+        "prefill_s": 0.427,
+        "peak_gb": 16.88,
+        "ans": "849271. 849271. 849",
+        "layers": 32
+      },
+      "open_vsqa_p64": {
+        "hit": true,
+        "prefill_s": 0.42,
+        "peak_gb": 16.88,
+        "ans": "849271. 849271. 849",
+        "layers": 32
+      },
+      "sage2": {
+        "hit": true,
+        "prefill_s": 0.425,
+        "peak_gb": 16.88,
+        "ans": "849271. 849271. 849",
+        "layers": 32
+      },
+      "sage3": {
+        "hit": true,
+        "prefill_s": 0.466,
+        "peak_gb": 16.88,
+        "ans": "849271\nThe ocean tides r",
+        "layers": 32
+      }
+    },
+    "ctx_32768": {
+      "fa2": {
+        "hit": true,
+        "prefill_s": 2.351,
+        "peak_gb": 22.61,
+        "ans": "391645. 391645. 391",
+        "layers": 0
+      },
+      "open_vsqa_p16": {
+        "hit": true,
+        "prefill_s": 1.916,
+        "peak_gb": 22.61,
+        "ans": "391645. \nThe ocean tides",
+        "layers": 32
+      },
+      "open_vsqa_p64": {
+        "hit": true,
+        "prefill_s": 1.891,
+        "peak_gb": 22.61,
+        "ans": "391645. \nThe ocean tides",
+        "layers": 32
+      },
+      "sage2": {
+        "hit": true,
+        "prefill_s": 1.994,
+        "peak_gb": 22.61,
+        "ans": "391645. 391645. 391",
+        "layers": 32
+      },
+      "sage3": {
+        "hit": true,
+        "prefill_s": 2.086,
+        "peak_gb": 22.99,
+        "ans": "391645.  The 6-digit pas",
+        "layers": 32
+      }
+    },
+    "ctx_65536": {
+      "fa2": {
+        "hit": true,
+        "prefill_s": 6.31,
+        "peak_gb": 30.25,
+        "ans": "720518. \nThe ocean tides",
+        "layers": 0
+      },
+      "open_vsqa_p16": {
+        "hit": true,
+        "prefill_s": 4.494,
+        "peak_gb": 30.25,
+        "ans": "720518. This is a crucia",
+        "layers": 32
+      },
+      "open_vsqa_p64": {
+        "hit": true,
+        "prefill_s": 4.413,
+        "peak_gb": 30.25,
+        "ans": "720518. \nThe ocean tides",
+        "layers": 32
+      },
+      "sage2": {
+        "hit": true,
+        "prefill_s": 4.842,
+        "peak_gb": 30.25,
+        "ans": "720518. IMPORTANT ARCHIV",
+        "layers": 32
+      },
+      "sage3": {
+        "hit": true,
+        "prefill_s": 4.946,
+        "peak_gb": 34.0,
+        "ans": "720518. 720518 is the",
+        "layers": 32
+      }
+    },
+    "ctx_128000": {
+      "fa2": {
+        "hit": true,
+        "prefill_s": 18.423,
+        "peak_gb": 44.82,
+        "ans": "583904. IMPORTANT ARCHIV",
+        "layers": 0
+      },
+      "open_vsqa_p16": {
+        "hit": true,
+        "prefill_s": 11.378,
+        "peak_gb": 44.82,
+        "ans": "583904.  The ocean tides",
+        "layers": 32
+      },
+      "open_vsqa_p64": {
+        "hit": true,
+        "prefill_s": 10.96,
+        "peak_gb": 44.82,
+        "ans": "583904.  The ocean tides",
+        "layers": 32
+      },
+      "sage2": {
+        "hit": true,
+        "prefill_s": 12.598,
+        "peak_gb": 44.82,
+        "ans": "583904. 583904. 583",
+        "layers": 32
+      },
+      "sage3": {
+        "hit": false,
+        "error": "CUDA error: an illegal instruction was encountered\nSearch for `cudaErrorIllegalInstruction' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPE"
+      }
+    }
+  }
+}
