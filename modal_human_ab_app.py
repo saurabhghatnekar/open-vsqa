@@ -1,0 +1,567 @@
+"""
+Shareable Double-Blind Human A/B Video Evaluation Web App (CPU-Only Modal App)
+==============================================================================
+Hosts the 60 randomized double-blind H.264 (yuv420p) video pairs directly from
+the existing `stream-renders-itself-cache` Modal volume (/cache/human_ab_bundle.tar.gz),
+persists every rater's votes durably to /cache/human_ab_votes.jsonl, and serves
+an unblinded live summary + LaTeX table ONLY on a private admin route.
+
+Deploy:
+    modal deploy --profile ghatnekar-saurabh modal_human_ab_app.py
+
+Stop / clean up later:
+    modal app stop --profile ghatnekar-saurabh open-vsqa-human-ab
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import random
+import tarfile
+import threading
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import modal
+
+app = modal.App("open-vsqa-human-ab")
+vol = modal.Volume.from_name("stream-renders-itself-cache", create_if_missing=False)
+
+image = modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]")
+
+ADMIN_KEY = "openvsqa2026"
+VOTES_PATH = Path("/cache/human_ab_votes.jsonl")
+BUNDLE_TAR = Path("/cache/human_ab_bundle.tar.gz")
+EXTRACT_DIR = Path("/tmp/human_ab_extracted/human_ab_pairs")
+
+
+def _exact_two_sided_binomial_p(k: int, n: int) -> float:
+    if n <= 0:
+        return 1.0
+    lo = min(k, n - k)
+    tail = sum(math.comb(n, i) for i in range(0, lo + 1)) / (2.0 ** n)
+    return min(1.0, 2.0 * tail)
+
+
+def _wilson_ci95(k: int, n: int) -> Tuple[float, float]:
+    if n <= 0:
+        return (0.0, 1.0)
+    z = 1.959963984540054
+    p = k / n
+    denom = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n)) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Blind Video Quality Study — A/B Comparison</title>
+<style>
+  :root {
+    --bg: #0c0f16; --card: #151a25; --border: #263044;
+    --text: #eef2f9; --muted: #94a3b8; --accent: #3b82f6;
+    --good: #22c55e; --tie: #eab308;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text); padding: 16px;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .badge { background: #1e293b; border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--muted); }
+  .progress-track { height: 6px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-bottom: 14px; }
+  .progress-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #22c55e); width: 0%; transition: width 0.25s ease; }
+  .prompt-box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 14px;
+  }
+  .prompt-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .prompt-text { font-size: 15px; line-height: 1.45; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
+  .vid-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px; text-align: center;
+  }
+  .vid-card h2 { margin: 0 0 8px 0; font-size: 13px; color: var(--muted); letter-spacing: 0.06em; }
+  video { width: 100%; border-radius: 6px; background: #000; display: block; aspect-ratio: 2/1; object-fit: contain; }
+  .controls {
+    display: flex; gap: 8px; justify-content: center; align-items: center;
+    margin-bottom: 14px; flex-wrap: wrap;
+  }
+  button {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 500;
+    cursor: pointer; transition: all 0.12s ease;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); background: #1e2638; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.vote-btn { min-width: 175px; padding: 13px 18px; font-size: 15px; }
+  button.vote-btn.selected { border-color: var(--good); background: rgba(34, 197, 94, 0.18); color: #bbf7d0; }
+  button.tie-btn.selected { border-color: var(--tie); background: rgba(234, 179, 8, 0.18); color: #fef08a; }
+  .vote-panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; text-align: center;
+  }
+  .vote-row { display: flex; gap: 10px; justify-content: center; margin: 10px 0 14px; flex-wrap: wrap; }
+  .sub-label { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .kbd { background: #0b0d12; border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 11px; color: var(--muted); margin-left: 6px; }
+  .login-card { max-width: 500px; margin: 55px auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 28px; }
+  input[type=text] { width: 100%; padding: 11px 13px; border-radius: 8px; border: 1px solid var(--border); background: #0c0f16; color: var(--text); font-size: 15px; margin: 10px 0 16px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="loginView" class="login-card">
+    <h1 style="margin-bottom:10px; font-size:21px;">Blind Video Quality Study</h1>
+    <p style="color:var(--muted); font-size:14px; line-height:1.55;">
+      Thanks for helping evaluate our AI video generation research! You'll see pairs of short 4-second clips side-by-side generated from the same text prompt. Left/Right order is randomized and hidden.
+    </p>
+    <ul style="color:var(--muted); font-size:13.5px; line-height:1.6; padding-left:18px; margin:10px 0 18px;">
+      <li>Just pick which video looks better overall (or <b>Tie</b> if they look equally good).</li>
+      <li>Takes ~5–10 minutes (even rating 20–30 pairs helps a ton — every click saves automatically!).</li>
+      <li>Enter your name/initials below so you can close and resume anytime.</li>
+    </ul>
+    <label style="font-size:13px; color:var(--muted);">Your Name or Initials</label>
+    <input id="raterInput" type="text" placeholder="e.g., Alex or rater_01" />
+    <button class="primary" style="width:100%; padding:13px;" onclick="startStudy()">Start Rating</button>
+  </div>
+
+  <div id="studyView" class="hidden">
+    <header>
+      <h1>Blind Video A/B Evaluation</h1>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <span id="raterBadge" class="badge"></span>
+        <span id="progressBadge" class="badge"></span>
+      </div>
+    </header>
+    <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+
+    <div class="prompt-box">
+      <div class="prompt-label" id="catLabel">Prompt</div>
+      <div class="prompt-text" id="promptText"></div>
+    </div>
+
+    <div class="grid">
+      <div class="vid-card">
+        <h2>VIDEO A (LEFT)</h2>
+        <video id="vidA" loop muted playsinline autoplay preload="auto"></video>
+      </div>
+      <div class="vid-card">
+        <h2>VIDEO B (RIGHT)</h2>
+        <video id="vidB" loop muted playsinline autoplay preload="auto"></video>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button onclick="togglePlay()">Play / Pause <span class="kbd">Space</span></button>
+      <button onclick="restartBoth()">Sync Restart <span class="kbd">R</span></button>
+      <button id="speedBtn" onclick="toggleSpeed()">Speed: 1.0x</button>
+    </div>
+
+    <div class="vote-panel">
+      <div class="prompt-label">1. Which video looks better overall? (Required)</div>
+      <div class="vote-row">
+        <button id="ovA" class="vote-btn" onclick="pickOverall('A')">Prefer Video A <span class="kbd">A</span></button>
+        <button id="ovT" class="vote-btn tie-btn" onclick="pickOverall('tie')">Tie / Can't Tell <span class="kbd">T</span></button>
+        <button id="ovB" class="vote-btn" onclick="pickOverall('B')">Prefer Video B <span class="kbd">B</span></button>
+      </div>
+
+      <div class="prompt-label">2. Which has sharper fine detail? (Optional)</div>
+      <div class="vote-row">
+        <button id="shA" onclick="pickSharp('A')">A Sharper <span class="kbd">1</span></button>
+        <button id="shT" onclick="pickSharp('tie')">Equal Sharpness <span class="kbd">2</span></button>
+        <button id="shB" onclick="pickSharp('B')">B Sharper <span class="kbd">3</span></button>
+      </div>
+
+      <div style="margin-top:10px;">
+        <button id="submitBtn" class="primary" onclick="submitVote()" disabled>Save & Next Pair <span class="kbd">Enter</span></button>
+      </div>
+      <div class="sub-label">Double-blind protocol: method identities are hidden and left/right order is randomized per pair. Your progress is saved after every vote.</div>
+    </div>
+  </div>
+
+  <div id="doneView" class="login-card hidden" style="max-width:560px; text-align:center;">
+    <h1 style="margin-bottom:10px;">Thank You! All 60 Pairs Complete</h1>
+    <p style="color:var(--muted); font-size:14.5px; line-height:1.6;">
+      All of your blinded ratings have been saved. Thank you for contributing to the Open-VSQA research evaluation!
+    </p>
+  </div>
+</div>
+
+<script>
+let rater = "";
+let queue = [];
+let totalPairs = 60;
+let completedBase = 0;
+let idx = 0;
+let overallChoice = null;
+let sharpChoice = null;
+let slowMode = false;
+let pairStartMs = 0;
+let submitting = false;
+
+// Restore last rater name if present
+const savedRater = localStorage.getItem("openvsqa_rater");
+if (savedRater) document.getElementById("raterInput").value = savedRater;
+
+async function startStudy() {
+  const val = document.getElementById("raterInput").value.trim();
+  if (!val) { alert("Please enter your name or initials."); return; }
+  rater = val;
+  localStorage.setItem("openvsqa_rater", rater);
+  const resp = await fetch("/api/queue?rater=" + encodeURIComponent(rater));
+  const data = await resp.json();
+  queue = data.remaining;
+  totalPairs = data.total;
+  completedBase = data.completed;
+  document.getElementById("loginView").classList.add("hidden");
+  document.getElementById("raterBadge").textContent = "Rater: " + rater;
+  if (queue.length === 0) {
+    document.getElementById("doneView").classList.remove("hidden");
+    return;
+  }
+  document.getElementById("studyView").classList.remove("hidden");
+  idx = 0;
+  loadPair();
+}
+
+function prefetchNext() {
+  if (idx + 1 >= queue.length) return;
+  const nxt = queue[idx + 1];
+  for (const fn of [nxt.file_A, nxt.file_B]) {
+    fetch("/videos/" + encodeURIComponent(fn), { priority: "low" }).catch(() => {});
+  }
+}
+
+function loadPair() {
+  if (idx >= queue.length) {
+    document.getElementById("studyView").classList.add("hidden");
+    document.getElementById("doneView").classList.remove("hidden");
+    return;
+  }
+  const p = queue[idx];
+  overallChoice = null;
+  sharpChoice = null;
+  submitting = false;
+  pairStartMs = performance.now();
+  updateSelectionUI();
+
+  const doneNow = completedBase + idx;
+  document.getElementById("progressBadge").textContent = `Completed ${doneNow} / ${totalPairs}`;
+  document.getElementById("progressFill").style.width = `${Math.round(100 * doneNow / Math.max(1, totalPairs))}%`;
+  document.getElementById("catLabel").textContent = `Category: ${p.category.toUpperCase()}`;
+  document.getElementById("promptText").textContent = p.prompt;
+
+  const vA = document.getElementById("vidA");
+  const vB = document.getElementById("vidB");
+  vA.src = "/videos/" + encodeURIComponent(p.file_A);
+  vB.src = "/videos/" + encodeURIComponent(p.file_B);
+  vA.load(); vB.load();
+  const rate = slowMode ? 0.5 : 1.0;
+  vA.playbackRate = rate; vB.playbackRate = rate;
+  Promise.all([vA.play().catch(()=>{}), vB.play().catch(()=>{})]);
+  prefetchNext();
+}
+
+function updateSelectionUI() {
+  for (const [id, v] of [["ovA","A"],["ovT","tie"],["ovB","B"]]) {
+    document.getElementById(id).classList.toggle("selected", overallChoice === v);
+  }
+  for (const [id, v] of [["shA","A"],["shT","tie"],["shB","B"]]) {
+    document.getElementById(id).classList.toggle("selected", sharpChoice === v);
+  }
+  document.getElementById("submitBtn").disabled = !overallChoice || submitting;
+}
+
+function pickOverall(c) { overallChoice = c; updateSelectionUI(); }
+function pickSharp(c) { sharpChoice = c; updateSelectionUI(); }
+
+function togglePlay() {
+  const vA = document.getElementById("vidA"), vB = document.getElementById("vidB");
+  if (vA.paused) { vA.play(); vB.play(); } else { vA.pause(); vB.pause(); }
+}
+function restartBoth() {
+  const vA = document.getElementById("vidA"), vB = document.getElementById("vidB");
+  vA.currentTime = 0; vB.currentTime = 0; vA.play(); vB.play();
+}
+function toggleSpeed() {
+  slowMode = !slowMode;
+  const r = slowMode ? 0.5 : 1.0;
+  document.getElementById("vidA").playbackRate = r;
+  document.getElementById("vidB").playbackRate = r;
+  document.getElementById("speedBtn").textContent = "Speed: " + r.toFixed(1) + "x";
+}
+
+async function submitVote() {
+  if (!overallChoice || submitting) return;
+  submitting = true;
+  updateSelectionUI();
+  const p = queue[idx];
+  const elapsed_s = (performance.now() - pairStartMs) / 1000.0;
+  try {
+    const res = await fetch("/api/vote", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        rater, pair_id: p.pair_id, overall: overallChoice,
+        sharpness: sharpChoice, elapsed_s: Math.round(elapsed_s * 100) / 100
+      }),
+    });
+    if (!res.ok) throw new Error("Save failed");
+    idx += 1;
+    loadPair();
+  } catch (e) {
+    submitting = false;
+    updateSelectionUI();
+    alert("Network hiccup saving vote — please click Save & Next again.");
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (document.getElementById("studyView").classList.contains("hidden")) {
+    if (e.key === "Enter" && !document.getElementById("loginView").classList.contains("hidden")) startStudy();
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (k === "a") pickOverall("A");
+  else if (k === "t") pickOverall("tie");
+  else if (k === "b") pickOverall("B");
+  else if (k === "1") pickSharp("A");
+  else if (k === "2") pickSharp("tie");
+  else if (k === "3") pickSharp("B");
+  else if (k === " ") { e.preventDefault(); togglePlay(); }
+  else if (k === "r") restartBoth();
+  else if (k === "enter" && overallChoice) submitVote();
+});
+</script>
+</body>
+</html>
+"""
+
+
+@app.function(
+    image=image,
+    cpu=2.0,
+    memory=1024,
+    volumes={"/cache": vol},
+    max_containers=1,          # single writer guarantees clean append + zero race conditions!
+    scaledown_window=300,      # stays warm 5 min while friends rate, $0 when idle!
+)
+@modal.concurrent(max_inputs=64)
+@modal.asgi_app()
+def web():
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+
+    # Extract 60 blinded pairs once per container boot (~1.5s from local volume!)
+    if not (EXTRACT_DIR / "manifest.json").exists():
+        EXTRACT_DIR.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(BUNDLE_TAR, "r:gz") as tar:
+            tar.extractall(EXTRACT_DIR.parent)
+
+    manifest: List[Dict[str, Any]] = json.loads((EXTRACT_DIR / "manifest.json").read_text())
+    by_id = {m["pair_id"]: m for m in manifest}
+    vote_lock = threading.Lock()
+
+    def _read_votes() -> List[Dict[str, Any]]:
+        vol.reload()
+        if not VOTES_PATH.exists():
+            return []
+        rows = []
+        for line in VOTES_PATH.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    rows.append(json.loads(line))
+                except Exception:
+                    pass
+        return rows
+
+    fapp = FastAPI(title="Open-VSQA Blinded Human A/B Evaluation")
+
+    @fapp.get("/", response_class=HTMLResponse)
+    def index():
+        return HTMLResponse(HTML_PAGE)
+
+    @fapp.get("/api/queue")
+    def get_queue(rater: str = "anon"):
+        rater_clean = rater.strip() or "anon"
+        rows = _read_votes()
+        done = set()
+        global_counts: Counter[str] = Counter()
+        for rec in rows:
+            global_counts[rec.get("pair_id", "")] += 1
+            if rec.get("rater") == rater_clean:
+                done.add(rec.get("pair_id"))
+
+        # Strip ground truth so client is 100% double-blind!
+        rem = [
+            {
+                "pair_id": m["pair_id"],
+                "category": m["category"],
+                "prompt": m["prompt"],
+                "file_A": m["file_A"],
+                "file_B": m["file_B"],
+            }
+            for m in manifest
+            if m["pair_id"] not in done
+        ]
+        # Prioritize least-rated pairs globally (with deterministic per-rater tiebreak)
+        # so even partial 20-30 pair sessions balance coverage across all 60 pairs!
+        rng = random.Random(hash(rater_clean) & 0xFFFFFFFF)
+        rng.shuffle(rem)
+        rem.sort(key=lambda item: global_counts[item["pair_id"]])
+        return {"total": len(manifest), "completed": len(done), "remaining": rem}
+
+    @fapp.post("/api/vote")
+    async def post_vote(req: Request):
+        body = await req.json()
+        pid = str(body.get("pair_id", ""))
+        overall = str(body.get("overall", ""))
+        if pid not in by_id or overall not in ("A", "B", "tie"):
+            raise HTTPException(status_code=400, detail="Invalid vote payload")
+        rec = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "rater": str(body.get("rater", "anon")).strip()[:64] or "anon",
+            "pair_id": pid,
+            "overall": overall,
+            "sharpness": body.get("sharpness") if body.get("sharpness") in ("A", "B", "tie") else None,
+            "elapsed_s": body.get("elapsed_s"),
+        }
+        with vote_lock:
+            with VOTES_PATH.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+            vol.commit()
+        return {"ok": True}
+
+    @fapp.get("/videos/{fname}")
+    def serve_video(fname: str, request: Request):
+        safe = os.path.basename(fname)
+        fpath = EXTRACT_DIR / safe
+        if not fpath.exists() or fpath.suffix.lower() != ".mp4":
+            raise HTTPException(status_code=404, detail="Video not found")
+        file_size = fpath.stat().st_size
+        range_hdr = request.headers.get("range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            spec = range_hdr[6:].split(",")[0]
+            start_s, _, end_s = spec.partition("-")
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else file_size - 1
+            end = min(end, file_size - 1)
+            length = max(0, end - start + 1)
+            with fpath.open("rb") as f:
+                f.seek(start)
+                chunk = f.read(length)
+            return Response(
+                content=chunk,
+                status_code=206,
+                media_type="video/mp4",
+                headers={
+                    "Content-Range": f"bytes {start}-{end}/{file_size}",
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": str(length),
+                    "Cache-Control": "public, max-age=86400",
+                },
+            )
+        return Response(
+            content=fpath.read_bytes(),
+            status_code=200,
+            media_type="video/mp4",
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(file_size),
+                "Cache-Control": "public, max-age=86400",
+            },
+        )
+
+    @fapp.get("/admin/results")
+    def admin_results(key: str = ""):
+        if key != ADMIN_KEY:
+            raise HTTPException(status_code=403, detail="Invalid admin key")
+        rows = _read_votes()
+        latest: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for rec in rows:
+            latest[(rec["rater"], rec["pair_id"])] = rec
+
+        by_comp: Dict[str, Dict[str, int]] = defaultdict(lambda: {"win": 0, "tie": 0, "loss": 0, "total": 0})
+        sh_comp: Dict[str, Dict[str, int]] = defaultdict(lambda: {"win": 0, "tie": 0, "loss": 0, "total": 0})
+        rater_counts: Counter[str] = Counter()
+
+        for (rater, pid), rec in latest.items():
+            if pid not in by_id:
+                continue
+            rater_counts[rater] += 1
+            m = by_id[pid]
+            comp = m["comparison"]
+
+            def _tally(choice: Optional[str], bucket: Dict[str, int]):
+                if choice == "tie":
+                    bucket["tie"] += 1
+                    bucket["total"] += 1
+                elif choice in ("A", "B"):
+                    picked = m["ground_truth_A"] if choice == "A" else m["ground_truth_B"]
+                    if picked == comp:
+                        bucket["win"] += 1
+                    else:
+                        bucket["loss"] += 1
+                    bucket["total"] += 1
+
+            _tally(rec.get("overall"), by_comp[comp])
+            if rec.get("sharpness"):
+                _tally(rec.get("sharpness"), sh_comp[comp])
+
+        summary = {}
+        latex_rows = []
+        for comp, st in sorted(by_comp.items()):
+            w, t, l, tot = st["win"], st["tie"], st["loss"], st["total"]
+            dec = w + l
+            p_val = _exact_two_sided_binomial_p(w, dec)
+            ci_lo, ci_hi = _wilson_ci95(w, dec) if dec > 0 else (0.0, 1.0)
+            sh = sh_comp[comp]
+            sh_dec = sh["win"] + sh["loss"]
+            summary[comp] = {
+                "overall": {
+                    "open_vsqa_win": w, "tie": t, "bf16_sla_win": l, "total": tot,
+                    "win_or_tie_pct": round(100.0 * (w + t) / tot, 1) if tot else 0.0,
+                    "non_tie_win_pct": round(100.0 * w / dec, 1) if dec else 0.0,
+                    "non_tie_ci95_pct": [round(100.0 * ci_lo, 1), round(100.0 * ci_hi, 1)],
+                    "binomial_p_two_sided": round(p_val, 4),
+                },
+                "sharpness": {
+                    "open_vsqa_win": sh["win"], "tie": sh["tie"], "bf16_sla_win": sh["loss"], "total": sh["total"],
+                    "non_tie_win_pct": round(100.0 * sh["win"] / sh_dec, 1) if sh_dec else 0.0,
+                    "binomial_p_two_sided": round(_exact_two_sided_binomial_p(sh["win"], sh_dec), 4),
+                },
+            }
+            lbl = comp.replace("_", r"\_")
+            o = summary[comp]["overall"]
+            latex_rows.append(
+                f"{lbl} & {w} / {t} / {l} & {o['win_or_tie_pct']:.1f}\\% & "
+                f"{o['non_tie_win_pct']:.1f}\\% & [{o['non_tie_ci95_pct'][0]:.1f}, {o['non_tie_ci95_pct'][1]:.1f}]\\% & {o['binomial_p_two_sided']:.4f} \\\\"
+            )
+
+        return JSONResponse({
+            "n_raters": len(rater_counts),
+            "per_rater_votes": dict(rater_counts),
+            "total_votes": len(latest),
+            "comparisons": summary,
+            "latex_rows": latex_rows,
+        })
+
+    return fapp
