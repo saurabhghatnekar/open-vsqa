@@ -207,11 +207,148 @@ def get_nvidia_smi_info():
         return f"nvidia-smi error: {e}"
 
 
+def bench_baselines_5090(vsqa_mod):
+    """
+    Head-to-head Blackwell sm_120a attention benchmarks on physical RTX 5090:
+      - Open-VSQA v7 (v5 Per-64 P & v0 Per-16 P, fused SWIZZLE_32_4_4 epilogue)
+      - Official SageAttention3 (sageattn3_blackwell, Blackwell dense FP4) if installed
+      - Official SageAttention2 (sageattn, INT8/FP8) if installed
+      - Fair Native Triton BF16 Block-Sparse SLA (_sla_attn_fwd)
+      - PyTorch Dense FlashAttention-2 / cuDNN SDPA (BF16)
+    Sweeps sparsity (0%, 50%, 75%, 90%, 95%) at 720p + cross-arch geometries (Wan 1.3B, HunyuanVideo, Wan 14B).
+    """
+    import torch.nn.functional as F
+    from engine.turbodiffusion_engine import _sla_attn_fwd
+
+    sage3_fn = None
+    try:
+        from sageattn3 import sageattn3_blackwell
+        sage3_fn = sageattn3_blackwell
+        print("[baselines] Found official SageAttention3 (sageattn3_blackwell)!", flush=True)
+    except Exception as e:
+        print(f"[baselines] SageAttention3 not installed ({e}); skipping sage3.", flush=True)
+
+    sage2_fn = None
+    try:
+        from sageattention import sageattn
+        sage2_fn = sageattn
+        print("[baselines] Found official SageAttention2 (sageattn)!", flush=True)
+    except Exception as e:
+        print(f"[baselines] SageAttention2 not installed ({e}); skipping sage2.", flush=True)
+
+    def _time_ms(fn, warmup=3, iters=12):
+        for _ in range(warmup):
+            fn()
+        torch.cuda.synchronize()
+        st = torch.cuda.Event(enable_timing=True)
+        ed = torch.cuda.Event(enable_timing=True)
+        st.record()
+        for _ in range(iters):
+            fn()
+        ed.record()
+        torch.cuda.synchronize()
+        return st.elapsed_time(ed) / iters
+
+    cases = [
+        ("Wan2.2-14B_720p_sp0",  40, 76800, 0.00, True),
+        ("Wan2.2-14B_720p_sp50", 40, 76800, 0.50, False),
+        ("Wan2.2-14B_720p_sp75", 40, 76800, 0.75, False),
+        ("Wan2.2-14B_720p_sp90", 40, 76800, 0.90, True),
+        ("Wan2.2-14B_720p_sp95", 40, 76800, 0.95, False),
+        ("Wan2.2-14B_480p_sp90", 40, 25088, 0.90, True),
+        ("Wan2.1-1.3B_480p_sp90", 12, 25088, 0.90, True),
+        ("Wan2.1-1.3B_720p_sp90", 12, 76800, 0.90, True),
+        ("HunyuanVideo_720p_sp90", 24, 76800, 0.90, True),
+    ]
+    rows = []
+    d = 128
+    sm_scale = 1.0 / math.sqrt(d)
+    for label, H, N, sp, run_dense in cases:
+        num_q128 = N // 128
+        num_k64 = N // 64
+        topk_k64 = max(1, min(num_k64, int(round((1.0 - sp) * num_k64))))
+        flops_sp = 4.0 * H * N * (topk_k64 * 64) * d
+        flops_dn = 4.0 * H * N * N * d
+
+        q_fp4 = torch.randint(0, 256, (H, num_q128, 128, 64), dtype=torch.uint8, device="cuda")
+        q_sf = torch.full((H, num_q128, 128, 8), 0x38, dtype=torch.uint8, device="cuda")
+        k_fp4 = torch.randint(0, 256, (H, num_k64, 64, 64), dtype=torch.uint8, device="cuda")
+        k_sf = torch.full((H, num_k64, 64, 8), 0x38, dtype=torch.uint8, device="cuda")
+        v_fp4 = torch.randint(0, 256, (H, num_k64, 128, 32), dtype=torch.uint8, device="cuda")
+        v_sf = torch.full((H, num_k64, 128, 4), 0x38, dtype=torch.uint8, device="cuda")
+        v_mean = torch.zeros((H, 128), dtype=torch.bfloat16, device="cuda")
+        topk_idx = torch.randint(0, num_k64, (H, num_q128, topk_k64), dtype=torch.int32, device="cuda")
+
+        ms_v5 = _time_ms(lambda: vsqa_mod.vsqa_v7_sla_128x64_quant_nvfp4_variant(
+            q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean, topk_idx, sm_scale, 1.0, 5
+        ), warmup=3, iters=10)
+        ms_v0 = _time_ms(lambda: vsqa_mod.vsqa_v7_sla_128x64_quant_nvfp4_variant(
+            q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean, topk_idx, sm_scale, 1.0, 0
+        ), warmup=3, iters=10)
+        del q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean
+        torch.cuda.empty_cache()
+
+        q_bf = torch.randn((1, H, N, d), dtype=torch.bfloat16, device="cuda")
+        k_bf = torch.randn((1, H, N, d), dtype=torch.bfloat16, device="cuda")
+        v_bf = torch.randn((1, H, N, d), dtype=torch.bfloat16, device="cuda")
+        lut = topk_idx.unsqueeze(0).contiguous()
+        o_tr = torch.empty_like(q_bf)
+        ms_triton = _time_ms(lambda: _sla_attn_fwd[(num_q128, H)](
+            q_bf, k_bf, v_bf, sm_scale, topk_k64, lut, o_tr,
+            L=N, M_BLOCKS=num_q128, D=d, BLOCK_M=128, BLOCK_N=64,
+            num_warps=8, num_stages=3,
+        ), warmup=3, iters=8)
+
+        ms_fa2 = _time_ms(lambda: F.scaled_dot_product_attention(q_bf, k_bf, v_bf), warmup=2, iters=5) if run_dense else None
+        ms_sage3 = None
+        if run_dense and sage3_fn is not None:
+            try:
+                ms_sage3 = _time_ms(lambda: sage3_fn(q_bf, k_bf, v_bf, is_causal=False), warmup=3, iters=8)
+            except Exception as e:
+                print(f"  [sage3 err on {label}]: {e}", flush=True)
+        ms_sage2 = None
+        if run_dense and sage2_fn is not None:
+            try:
+                ms_sage2 = _time_ms(lambda: sage2_fn(q_bf, k_bf, v_bf, tensor_layout="HND", is_causal=False), warmup=3, iters=8)
+            except Exception as e:
+                print(f"  [sage2 err on {label}]: {e}", flush=True)
+
+        rec = {
+            "label": label, "H": H, "N": N, "sparsity": sp, "topk_k64": topk_k64,
+            "vsqa_v5_ms": round(ms_v5, 3), "vsqa_v5_tflops": round(flops_sp / (ms_v5 * 1e9), 1),
+            "vsqa_v0_ms": round(ms_v0, 3), "vsqa_v0_tflops": round(flops_sp / (ms_v0 * 1e9), 1),
+            "triton_bf16_sla_ms": round(ms_triton, 3), "triton_bf16_sla_tflops": round(flops_sp / (ms_triton * 1e9), 1),
+            "speedup_v5_vs_triton_sla": round(ms_triton / ms_v5, 2),
+            "dense_fa2_ms": round(ms_fa2, 3) if ms_fa2 else None,
+            "dense_fa2_tflops": round(flops_dn / (ms_fa2 * 1e9), 1) if ms_fa2 else None,
+            "sage3_fp4_dense_ms": round(ms_sage3, 3) if ms_sage3 else None,
+            "sage3_fp4_dense_tflops": round(flops_dn / (ms_sage3 * 1e9), 1) if ms_sage3 else None,
+            "speedup_v5_vs_sage3_dense": round(ms_sage3 / ms_v5, 2) if ms_sage3 else None,
+            "sage2_dense_ms": round(ms_sage2, 3) if ms_sage2 else None,
+            "sage2_dense_tflops": round(flops_dn / (ms_sage2 * 1e9), 1) if ms_sage2 else None,
+        }
+        rows.append(rec)
+        print(
+            f"[5090 baseline] {label:23s} | v5={rec['vsqa_v5_ms']:6.3f}ms ({rec['vsqa_v5_tflops']:5.1f}T) | "
+            f"TritonSLA={rec['triton_bf16_sla_ms']:6.3f}ms ({rec['speedup_v5_vs_triton_sla']:.2f}x) | "
+            f"Sage3_FP4={rec['sage3_fp4_dense_ms']}ms ({rec['sage3_fp4_dense_tflops']}T) | FA2={rec['dense_fa2_ms']}ms",
+            flush=True,
+        )
+        del topk_idx, q_bf, k_bf, v_bf, lut, o_tr
+        torch.cuda.empty_cache()
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache-dir", default="/workspace/cache")
     parser.add_argument("--out-dir", default="/workspace/results_rtx5090")
     parser.add_argument("--skip-download", action="store_true")
+    parser.add_argument("--text-precision", default="fp8", choices=["fp8", "bf16"],
+                        help="fp8 keeps UMT5-XXL 100% GPU-resident (~5.7GB) on 32GB RTX 5090; bf16 offloads to CPU on <48GB")
+    parser.add_argument("--text-device", default=None, choices=[None, "cuda", "cpu"])
+    parser.add_argument("--run-baselines", action="store_true",
+                        help="Run full Blackwell scaling + SageAttention3/2/FA2/Triton head-to-head baselines")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent
@@ -236,10 +373,14 @@ def main():
     vsqa_mod, dit_ops_mod = compile_extensions(repo_root, os.path.join(args.cache_dir, "compiled_sm120_rtx5090"))
 
     micro_res = bench_vsqa_microkernel(vsqa_mod)
+    baseline_rows = bench_baselines_5090(vsqa_mod) if args.run_baselines else None
 
-    # On <48 GB GPUs (e.g. 32 GB RTX 5090), measure GPU UMT5 reference first, then keep UMT5 on CPU
-    # so both 14B NVFP4 experts (~16.3 GB) + TAEHV stay 100% GPU-resident with zero swapping.
-    text_dev = "cpu" if total_vram_gb < 48.0 else "cuda"
+    if args.text_device is not None:
+        text_dev = args.text_device
+    elif args.text_precision == "fp8":
+        text_dev = "cuda"  # Zero-offload 100% GPU-resident FP8 UMT5-XXL (~5.7 GB)!
+    else:
+        text_dev = "cpu" if total_vram_gb < 48.0 else "cuda"
     umt5_gpu_ref_s = measure_umt5_gpu_reference(wan_dir, PROMPT_MAIN) if text_dev == "cpu" else None
 
     from engine.lightwan22_engine import OpenVSQAVideoEngine
@@ -254,9 +395,14 @@ def main():
         taehv_dir=taehv_dir,
         device="cuda",
         text_encoder_device=text_dev,
+        text_encoder_precision=args.text_precision,
     )
     static_vram_gb = torch.cuda.memory_allocated() / (1024 ** 3)
-    print(f"[vram] Static GPU memory after loading both NVFP4 experts + TAEHV: {static_vram_gb:.2f} GB / {total_vram_gb:.2f} GB", flush=True)
+    print(
+        f"[vram] Static GPU memory (dual 14B + UMT5[{text_dev}/{args.text_precision}] + TAEHV): "
+        f"{static_vram_gb:.2f} GB / {total_vram_gb:.2f} GB",
+        flush=True,
+    )
 
     t_jit = warmup_sla_triton_kernels("cuda")
     print(f"[warmup] Pre-warmed all 5 Triton SLA kernels in {t_jit:.2f}s", flush=True)
@@ -265,6 +411,7 @@ def main():
     print("[warmup] Running 1x 480p + 1x 720p warmup...", flush=True)
     engine.generate("warmup scene", resolution="480p", num_steps=3, sparsity=0.90, seed=1, attn_mode="vsqa")
     engine.generate("warmup scene", resolution="720p", num_steps=3, sparsity=0.90, seed=1, attn_mode="vsqa")
+    torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
 
     def run_timed(label: str, resolution: str, num_steps: int, attn_mode: str, n_runs: int, profile_last: bool = False):
@@ -283,8 +430,6 @@ def main():
             )
             m["dit_plus_taehv_s"] = round(m["dit_total_s"] + m["taehv_s"], 3)
             if umt5_gpu_ref_s is not None:
-                # Re-estimate GPU-resident text E2E using measured GPU UMT5 time + actual GPU KV precompute
-                # Note: m["text_and_kv_s"] includes CPU UMT5 + GPU KV precompute (~0.02s).
                 m["e2e_gpu_text_equiv_s"] = round(umt5_gpu_ref_s + 0.02 + m["dit_total_s"] + m["taehv_s"], 3)
             runs.append(m)
             last_frames = frames
@@ -297,22 +442,39 @@ def main():
             )
         return runs, last_frames
 
-    print("\n=== 1. 720p 3-Step (Exact JetDiffusion Table 8 Comparison) ===", flush=True)
+    print("\n=== 1. Open-VSQA v7 (100% GPU-Resident Zero-Offload!) ===", flush=True)
     r_720_3_v7, f_720_v7 = run_timed("720p_3step_vsqa_v7", "720p", 3, "vsqa", n_runs=3, profile_last=True)
-    r_720_3_bf, f_720_bf = run_timed("720p_3step_triton_bf16", "720p", 3, "sparse_bf16", n_runs=2, profile_last=False)
-
-    print("\n=== 2. 720p 4-Step (Max Quality) ===", flush=True)
     r_720_4_v7, _ = run_timed("720p_4step_vsqa_v7", "720p", 4, "vsqa", n_runs=2, profile_last=False)
-
-    print("\n=== 3. 480p 4-Step & 3-Step (Live Real-Time Streaming) ===", flush=True)
     r_480_4_v7, _ = run_timed("480p_4step_vsqa_v7", "480p", 4, "vsqa", n_runs=3, profile_last=False)
-    r_480_4_bf, _ = run_timed("480p_4step_triton_bf16", "480p", 4, "sparse_bf16", n_runs=2, profile_last=False)
     r_480_3_v7, _ = run_timed("480p_3step_vsqa_v7", "480p", 3, "vsqa", n_runs=2, profile_last=False)
+    peak_vsqa_gb = torch.cuda.max_memory_allocated() / (1024 ** 3)
+    print(f"[vram] Peak 720p VRAM (Open-VSQA v7, 100% GPU-resident): {peak_vsqa_gb:.2f} GB / {total_vram_gb:.2f} GB", flush=True)
+
+    print("\n=== 2. Fair Native Triton BF16 SLA Baseline ===", flush=True)
+    # On 32GB GPUs, unfused sparse_bf16 allocates extra BF16 Q/K/V/O buffers; keep text_encoder on GPU if it fits,
+    # otherwise note gracefully if sparse_bf16 requires offloading UMT5 (an extra VRAM win of Open-VSQA v7!).
+    r_720_3_bf, f_720_bf = [], None
+    r_480_4_bf = []
+    try:
+        r_720_3_bf, f_720_bf = run_timed("720p_3step_triton_bf16", "720p", 3, "sparse_bf16", n_runs=2, profile_last=False)
+        r_480_4_bf, _ = run_timed("480p_4step_triton_bf16", "480p", 4, "sparse_bf16", n_runs=2, profile_last=False)
+        hw_info["sparse_bf16_fit_all_gpu"] = True
+    except torch.cuda.OutOfMemoryError:
+        print("[vram] Unfused sparse_bf16 OOMed 32GB with FP8 UMT5 GPU-resident -> offloading UMT5 to CPU for sparse_bf16 only!", flush=True)
+        torch.cuda.empty_cache()
+        engine.text_encoder.to("cpu")
+        engine.text_encoder_device = "cpu"
+        torch.cuda.empty_cache()
+        r_720_3_bf, f_720_bf = run_timed("720p_3step_triton_bf16", "720p", 3, "sparse_bf16", n_runs=2, profile_last=False)
+        r_480_4_bf, _ = run_timed("480p_4step_triton_bf16", "480p", 4, "sparse_bf16", n_runs=2, profile_last=False)
+        hw_info["sparse_bf16_fit_all_gpu"] = False
 
     peak_vram_gb = torch.cuda.max_memory_allocated() / (1024 ** 3)
     hw_info["static_vram_gb"] = round(static_vram_gb, 2)
+    hw_info["peak_vsqa_vram_gb"] = round(peak_vsqa_gb, 2)
     hw_info["peak_vram_gb"] = round(peak_vram_gb, 2)
     hw_info["text_encoder_device"] = text_dev
+    hw_info["text_encoder_precision"] = args.text_precision
     hw_info["umt5_gpu_ref_s"] = umt5_gpu_ref_s
     hw_info["nvidia_smi_end"] = get_nvidia_smi_info()
 
@@ -343,6 +505,7 @@ def main():
     report = {
         "hardware": hw_info,
         "microbench_720p": micro_res,
+        "baselines_5090": baseline_rows,
         "720p_3step_vsqa_v7": r_720_3_v7,
         "720p_3step_triton_bf16": r_720_3_bf,
         "720p_4step_vsqa_v7": r_720_4_v7,

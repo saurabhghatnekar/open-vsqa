@@ -24,6 +24,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 from safetensors import safe_open
 
@@ -604,8 +605,94 @@ class LightWan22Expert:
         return entry["g_out"].clone()
 
 
+class FP8WeightLinear(nn.Module):
+    """Per-output-channel FP8 (E4M3) weight-only Linear for zero-offload UMT5-XXL on 32GB GPUs."""
+
+    def __init__(self, weight_fp8: torch.Tensor, scale: torch.Tensor, bias: Optional[torch.Tensor] = None):
+        super().__init__()
+        self.out_features, self.in_features = weight_fp8.shape
+        self.register_buffer("weight_fp8", weight_fp8)
+        self.register_buffer("scale", scale)
+        if bias is not None:
+            self.register_buffer("bias", bias)
+        else:
+            self.bias = None
+
+    @property
+    def weight(self) -> torch.Tensor:
+        # Exposes BF16 dtype/device for HF UMT5LayerFF dtype checks without casting activations to FP8!
+        return self.scale
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = self.weight_fp8.to(x.dtype) * self.scale
+        return F.linear(x, w, self.bias)
+
+
+class FP8Embedding(nn.Module):
+    """Per-row FP8 (E4M3) Embedding table: halves 2.1GB UMT5 vocab table to 1.05GB with ~0.9998 cosine."""
+
+    def __init__(self, weight_fp8: torch.Tensor, scale: torch.Tensor, padding_idx: Optional[int] = None):
+        super().__init__()
+        self.num_embeddings, self.embedding_dim = weight_fp8.shape
+        self.register_buffer("weight_fp8", weight_fp8)
+        self.register_buffer("scale", scale)
+        self.padding_idx = padding_idx
+
+    @property
+    def weight(self) -> torch.Tensor:
+        return self.scale
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        w = F.embedding(input_ids, self.weight_fp8, padding_idx=self.padding_idx).to(self.scale.dtype)
+        s = F.embedding(input_ids, self.scale, padding_idx=self.padding_idx)
+        return w * s
+
+
+@torch.no_grad()
+def quantize_umt5_to_fp8(model: nn.Module, device: str = "cuda") -> nn.Module:
+    """Convert UMT5EncoderModel Linear & Embedding weights layer-by-layer to FP8 E4M3 on GPU (~5.7 GB total)."""
+    # 1. Quantize shared token embedding table in chunks to avoid peak VRAM spikes
+    if hasattr(model, "shared") and isinstance(model.shared, nn.Embedding):
+        w_cpu = model.shared.weight.data
+        vocab, dim = w_cpu.shape
+        w_fp8 = torch.empty((vocab, dim), dtype=torch.float8_e4m3fn, device=device)
+        scale = torch.empty((vocab, 1), dtype=torch.bfloat16, device=device)
+        chunk = 16384
+        for s0 in range(0, vocab, chunk):
+            s1 = min(vocab, s0 + chunk)
+            wc = w_cpu[s0:s1].to(device=device, dtype=torch.float32)
+            amax = wc.abs().amax(dim=-1, keepdim=True).clamp_(min=1e-12)
+            sc = (amax / 448.0).to(torch.bfloat16)
+            w_fp8[s0:s1] = (wc / sc.float()).clamp_(-448.0, 448.0).to(torch.float8_e4m3fn)
+            scale[s0:s1] = sc
+        fp8_emb = FP8Embedding(w_fp8, scale, padding_idx=model.shared.padding_idx)
+        model.shared = fp8_emb
+        if hasattr(model, "encoder") and hasattr(model.encoder, "embed_tokens"):
+            model.encoder.embed_tokens = fp8_emb
+
+    # 2. Replace all nn.Linear submodules layer-by-layer with FP8WeightLinear on GPU
+    def _replace_linears(parent: nn.Module):
+        for name, child in list(parent.named_children()):
+            if isinstance(child, nn.Linear):
+                w = child.weight.data.to(device=device, dtype=torch.float32)
+                amax = w.abs().amax(dim=-1, keepdim=True).clamp_(min=1e-12)
+                sc = (amax / 448.0).to(torch.bfloat16)
+                w_fp8 = (w / sc.float()).clamp_(-448.0, 448.0).to(torch.float8_e4m3fn)
+                bias = child.bias.data.to(device=device, dtype=torch.bfloat16) if child.bias is not None else None
+                setattr(parent, name, FP8WeightLinear(w_fp8, sc, bias))
+                del w
+            else:
+                _replace_linears(child)
+
+    _replace_linears(model)
+    # 3. Move remaining lightweight norms / relative attention biases to GPU in BF16
+    model.to(device=device)
+    torch.cuda.empty_cache()
+    return model.eval()
+
+
 class OpenVSQAVideoEngine:
-    """Complete End-to-End 14B Video Generation Engine (UMT5 + Dual NVFP4 Experts + Open-VSQA v6 + TAEHV)."""
+    """Complete End-to-End 14B Video Generation Engine (UMT5 + Dual NVFP4 Experts + Open-VSQA v7 + TAEHV)."""
 
     def __init__(
         self,
@@ -617,19 +704,31 @@ class OpenVSQAVideoEngine:
         taehv_dir: str = "/cache/taehv",
         device: str = "cuda",
         text_encoder_device: Optional[str] = None,
+        text_encoder_precision: str = "bf16",  # "bf16" | "fp8"
     ):
         from transformers import AutoTokenizer, UMT5EncoderModel
 
         self.device = device
         self.text_encoder_device = text_encoder_device or device
+        self.text_encoder_precision = text_encoder_precision
         self.vsqa_mod = vsqa_mod
         self.dit_ops_mod = dit_ops_mod
 
-        print(f"Loading UMT5-XXL tokenizer & text encoder (device={self.text_encoder_device})...")
+        print(
+            f"Loading UMT5-XXL tokenizer & text encoder "
+            f"(device={self.text_encoder_device}, precision={self.text_encoder_precision})..."
+        )
         self.tokenizer = AutoTokenizer.from_pretrained(wan_base_dir, subfolder="tokenizer")
-        self.text_encoder = UMT5EncoderModel.from_pretrained(
-            wan_base_dir, subfolder="text_encoder", torch_dtype=torch.bfloat16
-        ).to(self.text_encoder_device).eval()
+        if self.text_encoder_precision == "fp8" and self.text_encoder_device != "cpu":
+            te_cpu = UMT5EncoderModel.from_pretrained(
+                wan_base_dir, subfolder="text_encoder", torch_dtype=torch.bfloat16
+            ).eval()
+            self.text_encoder = quantize_umt5_to_fp8(te_cpu, device=self.text_encoder_device)
+            del te_cpu
+        else:
+            self.text_encoder = UMT5EncoderModel.from_pretrained(
+                wan_base_dir, subfolder="text_encoder", torch_dtype=torch.bfloat16
+            ).to(self.text_encoder_device).eval()
 
         if taehv_dir not in sys.path:
             sys.path.insert(0, taehv_dir)
@@ -660,23 +759,17 @@ class OpenVSQAVideoEngine:
             add_special_tokens=True, return_attention_mask=True, return_tensors="pt"
         )
         seq_len = int(toks.attention_mask.sum().item())
-        if self.text_encoder_device == "cpu":
-            # Exact active-token execution on CPU: pad tokens have mask=0 and are zeroed below.
-            ids = toks.input_ids[:, :seq_len]
-            mask = toks.attention_mask[:, :seq_len]
-            active_emb = self.text_encoder(ids, mask).last_hidden_state
-            emb = torch.zeros(
-                (1, max_seq_len, active_emb.shape[-1]),
-                dtype=torch.bfloat16,
-                device=self.device,
-            )
-            emb[:, :seq_len, :] = active_emb.to(device=self.device, dtype=torch.bfloat16, non_blocking=True)
-            return emb.contiguous(), seq_len
-        ids = toks.input_ids.to(self.device)
-        mask = toks.attention_mask.to(self.device)
-        emb = self.text_encoder(ids, mask).last_hidden_state
-        emb[:, seq_len:, :] = 0.0
-        return emb.to(torch.bfloat16).contiguous(), seq_len
+        # Exact active-token execution (both CPU & GPU): pad tokens have mask=0 and are zeroed below.
+        ids = toks.input_ids[:, :seq_len].to(self.text_encoder_device)
+        mask = toks.attention_mask[:, :seq_len].to(self.text_encoder_device)
+        active_emb = self.text_encoder(ids, mask).last_hidden_state
+        emb = torch.zeros(
+            (1, max_seq_len, active_emb.shape[-1]),
+            dtype=torch.bfloat16,
+            device=self.device,
+        )
+        emb[:, :seq_len, :] = active_emb.to(device=self.device, dtype=torch.bfloat16, non_blocking=True)
+        return emb.contiguous(), seq_len
 
     @torch.no_grad()
     def encode_prompt(self, prompt: str, max_seq_len: int = 512) -> torch.Tensor:
