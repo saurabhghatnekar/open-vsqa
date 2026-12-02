@@ -22,6 +22,7 @@ VRAM Management for 32 GB RTX 5090:
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys

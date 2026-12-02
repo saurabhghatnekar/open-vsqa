@@ -288,6 +288,30 @@ class LightWan22Block:
             # fused_head_transpose_quant_nvfp4 expects 4D [40, num_q128, 128, 128] (computes N = size(1) * size(2))
             o_fp4, o_sf = dit_ops_mod.fused_head_transpose_quant_nvfp4(o_heads, self.sa_o.igs)
             del o_heads
+        elif attn_mode == "sage3":
+            from sageattn3 import sageattn3_blackwell
+
+            q_raw = qkv_raw[:, :5120].contiguous()
+            k_raw = qkv_raw[:, 5120:10240].contiguous()
+            v_raw = qkv_raw[:, 10240:].contiguous()
+            del qkv_raw
+            q = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(q_raw, self.sa_q_bias, self.sa_norm_q, self.sa_alpha_q, 1e-6).view(N, 40, 64, 2).float()
+            k = dit_ops_mod.fused_alpha_bias_rmsnorm_bf16(k_raw, self.sa_k_bias, self.sa_norm_k, self.sa_alpha_k, 1e-6).view(N, 40, 64, 2).float()
+            del q_raw, k_raw
+            rc, rs = rope_cos.unsqueeze(1), rope_sin.unsqueeze(1)
+            q_rot = torch.stack([q[..., 0] * rc - q[..., 1] * rs, q[..., 0] * rs + q[..., 1] * rc], dim=-1).view(1, N, 40, 128).transpose(1, 2).to(torch.bfloat16).contiguous()
+            k_rot = torch.stack([k[..., 0] * rc - k[..., 1] * rs, k[..., 0] * rs + k[..., 1] * rc], dim=-1).view(1, N, 40, 128).transpose(1, 2).to(torch.bfloat16).contiguous()
+            del q, k
+            v_h = (v_raw * self.sa_alpha_v + self.sa_v_bias).view(1, N, 40, 128).transpose(1, 2).contiguous()
+            del v_raw
+            o_h = sageattn3_blackwell(q_rot, k_rot, v_h, is_causal=False)
+            del q_rot, k_rot, v_h
+            o_flat = o_h.transpose(1, 2).contiguous()
+            del o_h
+            _acc("sa_vsqa_ms", t0)
+            t0 = _rec()
+            o_fp4, o_sf = dit_ops_mod.quant_bf16_to_nvfp4_swizzled(o_flat.view(N, 5120), None, 1.0, self.sa_o.igs, False)
+            del o_flat
         else:
             q_raw = qkv_raw[:, :5120].contiguous()
             k_raw = qkv_raw[:, 5120:10240].contiguous()
