@@ -14,6 +14,7 @@
 
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
@@ -1289,6 +1290,16 @@ vsqa_v7_8w1q_sla_128x64_kernel(
 // PyTorch Bindings
 // ----------------------------------------------------------------------------
 std::vector<torch::Tensor> fused_pool_quant_qk_pair(torch::Tensor q_cube, torch::Tensor k_cube) {
+    TORCH_CHECK(q_cube.is_cuda() && k_cube.is_cuda(), "q_cube and k_cube must be CUDA tensors");
+    TORCH_CHECK(q_cube.device() == k_cube.device(), "q_cube and k_cube must reside on the same CUDA device");
+    TORCH_CHECK(q_cube.dim() == 4 && k_cube.dim() == 4 && q_cube.sizes() == k_cube.sizes(),
+                "q_cube and k_cube must be matching 4D tensors [BH, num_cubes, cube_size, 128]");
+    TORCH_CHECK(q_cube.scalar_type() == torch::kBFloat16 && k_cube.scalar_type() == torch::kBFloat16,
+                "q_cube and k_cube must be bfloat16");
+    TORCH_CHECK(q_cube.size(3) == 128, "fused_pool_quant_qk_pair requires head_dim == 128");
+    const c10::cuda::CUDAGuard device_guard(q_cube.device());
+    q_cube = q_cube.contiguous();
+    k_cube = k_cube.contiguous();
     int bh = q_cube.size(0), num_cubes = q_cube.size(1), cube_size = q_cube.size(2);
     auto u8_opts = q_cube.options().dtype(torch::kUInt8);
     auto q_fp4  = torch::empty({bh, num_cubes, cube_size, 64}, u8_opts);
@@ -1299,7 +1310,8 @@ std::vector<torch::Tensor> fused_pool_quant_qk_pair(torch::Tensor q_cube, torch:
     auto k_pool = torch::empty({bh, num_cubes, 128}, k_cube.options());
 
     dim3 grid(num_cubes, bh, 2);
-    fused_pool_quant_qk_pair_kernel<<<grid, 256>>>(
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    fused_pool_quant_qk_pair_kernel<<<grid, 256, 0, stream>>>(
         reinterpret_cast<const __nv_bfloat16*>(q_cube.data_ptr<at::BFloat16>()),
         reinterpret_cast<const __nv_bfloat16*>(k_cube.data_ptr<at::BFloat16>()),
         q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
@@ -1308,10 +1320,20 @@ std::vector<torch::Tensor> fused_pool_quant_qk_pair(torch::Tensor q_cube, torch:
         reinterpret_cast<__nv_bfloat16*>(k_pool.data_ptr<at::BFloat16>()),
         num_cubes, cube_size
     );
+    cudaError_t err = cudaGetLastError();
+    TORCH_CHECK(err == cudaSuccess, "CUDA error: ", cudaGetErrorString(err));
     return {q_fp4, q_sf, q_pool, k_fp4, k_sf, k_pool};
 }
 
 std::vector<torch::Tensor> quant_transpose_v_nvfp4(torch::Tensor v_cube) {
+    TORCH_CHECK(v_cube.is_cuda(), "v_cube must be a CUDA tensor");
+    TORCH_CHECK(v_cube.dim() == 4 && v_cube.size(3) == 128,
+                "v_cube must be 4D [BH, num_cubes, cube_size, 128]");
+    TORCH_CHECK(v_cube.scalar_type() == torch::kBFloat16, "v_cube must be bfloat16");
+    TORCH_CHECK(v_cube.size(2) > 0 && (v_cube.size(2) % 64) == 0,
+                "v_cube cube_size must be a positive multiple of 64");
+    const c10::cuda::CUDAGuard device_guard(v_cube.device());
+    v_cube = v_cube.contiguous();
     int bh = v_cube.size(0), num_cubes = v_cube.size(1), cube_size = v_cube.size(2);
     int chunks_per_cube = cube_size / 64;
     auto u8_opts = v_cube.options().dtype(torch::kUInt8);
@@ -1319,11 +1341,14 @@ std::vector<torch::Tensor> quant_transpose_v_nvfp4(torch::Tensor v_cube) {
     auto v_sf  = torch::empty({bh, num_cubes, chunks_per_cube, 128, 4},  u8_opts);
 
     dim3 grid(num_cubes * chunks_per_cube, bh);
-    quant_transpose_v_nvfp4_kernel<<<grid, 128>>>(
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    quant_transpose_v_nvfp4_kernel<<<grid, 128, 0, stream>>>(
         reinterpret_cast<const __nv_bfloat16*>(v_cube.data_ptr<at::BFloat16>()),
         v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
         num_cubes, chunks_per_cube
     );
+    cudaError_t err = cudaGetLastError();
+    TORCH_CHECK(err == cudaSuccess, "CUDA error: ", cudaGetErrorString(err));
     return {v_fp4, v_sf};
 }
 
@@ -1335,16 +1360,21 @@ torch::Tensor vsqa_fine_nvfp4_variant(
     double sm_scale,
     int variant
 ) {
+    TORCH_CHECK(q_fp4.is_cuda() && q_sf.is_cuda() && k_fp4.is_cuda() && k_sf.is_cuda() &&
+                v_fp4.is_cuda() && v_sf.is_cuda() && topk_idx.is_cuda(),
+                "All inputs to vsqa_fine_nvfp4_variant must be CUDA tensors");
+    const c10::cuda::CUDAGuard device_guard(q_fp4.device());
     int bh = q_fp4.size(0), num_cubes = q_fp4.size(1), cube_size = q_fp4.size(2);
     int topk = topk_idx.size(2);
     auto out = torch::empty({bh, num_cubes, cube_size, 128}, q_fp4.options().dtype(torch::kBFloat16));
     auto o_ptr = reinterpret_cast<__nv_bfloat16*>(out.data_ptr<at::BFloat16>());
     float sc = static_cast<float>(sm_scale);
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
 
     if (variant == 0) {
         // v5A: BM=128, 4w, 2 CTA/SM, 3-stage 1-barrier, LOG2_6 fused
         dim3 grid(num_cubes * (cube_size / 128), bh);
-        vsqa_v5_2q_1bar_kernel<4, 3, 2><<<grid, 128>>>(
+        vsqa_v5_2q_1bar_kernel<4, 3, 2><<<grid, 128, 0, stream>>>(
             q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
             k_fp4.data_ptr<uint8_t>(), k_sf.data_ptr<uint8_t>(),
             v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
@@ -1353,7 +1383,7 @@ torch::Tensor vsqa_fine_nvfp4_variant(
     } else if (variant == 1) {
         // v5B: BM=128, 4w, 2 CTA/SM, 4-stage 1-barrier (48KB SMEM), LOG2_6 fused
         dim3 grid(num_cubes * (cube_size / 128), bh);
-        vsqa_v5_2q_1bar_kernel<4, 4, 2><<<grid, 128>>>(
+        vsqa_v5_2q_1bar_kernel<4, 4, 2><<<grid, 128, 0, stream>>>(
             q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
             k_fp4.data_ptr<uint8_t>(), k_sf.data_ptr<uint8_t>(),
             v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
@@ -1363,7 +1393,7 @@ torch::Tensor vsqa_fine_nvfp4_variant(
         // v5C: BM=256 (1 CTA/cube for 720p!), 8w, 1 CTA/SM, 3-stage 1-barrier, LOG2_6 fused
         int qb = (cube_size >= 256) ? (cube_size / 256) : 1;
         dim3 grid(num_cubes * qb, bh);
-        vsqa_v5_2q_1bar_kernel<8, 3, 1><<<grid, 256>>>(
+        vsqa_v5_2q_1bar_kernel<8, 3, 1><<<grid, 256, 0, stream>>>(
             q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
             k_fp4.data_ptr<uint8_t>(), k_sf.data_ptr<uint8_t>(),
             v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
@@ -1373,13 +1403,15 @@ torch::Tensor vsqa_fine_nvfp4_variant(
         // v5D: BM=256 (1 CTA/cube for 720p!), 8w, 1 CTA/SM, 4-stage 1-barrier (48KB SMEM), LOG2_6 fused
         int qb = (cube_size >= 256) ? (cube_size / 256) : 1;
         dim3 grid(num_cubes * qb, bh);
-        vsqa_v5_2q_1bar_kernel<8, 4, 1><<<grid, 256>>>(
+        vsqa_v5_2q_1bar_kernel<8, 4, 1><<<grid, 256, 0, stream>>>(
             q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
             k_fp4.data_ptr<uint8_t>(), k_sf.data_ptr<uint8_t>(),
             v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
             topk_idx.data_ptr<int32_t>(), o_ptr, num_cubes, cube_size, topk, sc
         );
     }
+    cudaError_t err = cudaGetLastError();
+    TORCH_CHECK(err == cudaSuccess, "CUDA error: ", cudaGetErrorString(err));
     return out;
 }
 
@@ -1394,6 +1426,8 @@ torch::Tensor vsqa_v6_sla_128x64(
     torch::Tensor topk_idx,// [BH, num_q128, topk_k64] int32
     double sm_scale
 ) {
+    TORCH_CHECK(q_fp4.is_cuda(), "q_fp4 must be a CUDA tensor");
+    const c10::cuda::CUDAGuard device_guard(q_fp4.device());
     int bh = topk_idx.size(0);
     int num_q128 = topk_idx.size(1);
     int topk_k64 = topk_idx.size(2);
@@ -1415,7 +1449,8 @@ torch::Tensor vsqa_v6_sla_128x64(
         nullptr, nullptr,
         bh, num_q128, num_k64, topk_k64, static_cast<float>(sm_scale), 1.0f
     );
-    TORCH_CHECK(cudaGetLastError() == cudaSuccess);
+    cudaError_t err = cudaGetLastError();
+    TORCH_CHECK(err == cudaSuccess, "CUDA error: ", cudaGetErrorString(err));
     return out;
 }
 
@@ -1432,6 +1467,8 @@ std::vector<torch::Tensor> vsqa_v7_sla_128x64_quant_nvfp4_variant(
     double input_global_scale,
     int variant
 ) {
+    TORCH_CHECK(q_fp4.is_cuda(), "q_fp4 must be a CUDA tensor");
+    const c10::cuda::CUDAGuard device_guard(q_fp4.device());
     int bh = topk_idx.size(0);
     int num_q128 = topk_idx.size(1);
     int topk_k64 = topk_idx.size(2);
@@ -1475,7 +1512,8 @@ std::vector<torch::Tensor> vsqa_v7_sla_128x64_quant_nvfp4_variant(
     } else {
         vsqa_v6_sla_128x64_kernel<4, true, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki, nullptr, op, osf, bh, num_q128, num_k64, topk_k64, sc, igs);
     }
-    TORCH_CHECK(cudaGetLastError() == cudaSuccess);
+    cudaError_t err = cudaGetLastError();
+    TORCH_CHECK(err == cudaSuccess, "CUDA error: ", cudaGetErrorString(err));
     return {o_fp4.view(torch::kFloat4_e2m1fn_x2), o_sf};
 }
 
@@ -2103,7 +2141,10 @@ std::vector<torch::Tensor> quant_x_universal_nvfp4(
     c10::optional<torch::Tensor> x_mean_opt,// [BH, D] optional
     int blk_n
 ) {
+    TORCH_CHECK(x_bf16.is_cuda(), "x_bf16 must be a CUDA tensor");
+    const c10::cuda::CUDAGuard device_guard(x_bf16.device());
     int bh = x_bf16.size(0), N = x_bf16.size(1), D = x_bf16.size(2);
+    TORCH_CHECK(bh > 0 && N > 0 && blk_n > 0, "bh, N, blk_n must be positive");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     int num_blks = (N + blk_n - 1) / blk_n;
     auto u8_opts = x_bf16.options().dtype(torch::kUInt8);
@@ -2133,7 +2174,10 @@ std::vector<torch::Tensor> quant_v_transpose_universal_nvfp4(
     torch::Tensor v_bf16,                   // [BH, N_k, D]
     c10::optional<torch::Tensor> v_mean_opt // [BH, D] optional
 ) {
+    TORCH_CHECK(v_bf16.is_cuda(), "v_bf16 must be a CUDA tensor");
+    const c10::cuda::CUDAGuard device_guard(v_bf16.device());
     int bh = v_bf16.size(0), N_k = v_bf16.size(1), D = v_bf16.size(2);
+    TORCH_CHECK(bh > 0 && N_k > 0, "bh and N_k must be positive");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     int num_k64 = (N_k + 63) / 64;
     auto u8_opts = v_bf16.options().dtype(torch::kUInt8);
@@ -2174,13 +2218,18 @@ torch::Tensor vsqa_universal_nvfp4(
     bool is_causal,
     int p_scale_mode                           // 16 or 64
 ) {
+    TORCH_CHECK(q_fp4.is_cuda() && k_fp4.is_cuda() && v_fp4.is_cuda(), "q_fp4, k_fp4, v_fp4 must be CUDA tensors");
+    TORCH_CHECK(q_fp4.device() == k_fp4.device() && q_fp4.device() == v_fp4.device(), "All tensors must reside on the same CUDA device");
+    const c10::cuda::CUDAGuard device_guard(q_fp4.device());
     int bh_q     = q_fp4.size(0);
     int num_q128 = q_fp4.size(1);
     int D        = q_fp4.size(3) * 2;
     int bh_kv    = k_fp4.size(0);
     int num_k64  = k_fp4.size(1);
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
+    TORCH_CHECK(bh_q > 0 && bh_kv > 0 && seqlen_q > 0 && seqlen_k > 0, "Batch/heads/seqlens must be positive");
     TORCH_CHECK(bh_q % bh_kv == 0, "BH_q must be divisible by BH_kv (GQA)");
+    TORCH_CHECK(p_scale_mode == 16 || p_scale_mode == 64, "p_scale_mode must be 16 or 64");
     int gqa_ratio = bh_q / bh_kv;
     int topk_k64  = topk_idx_opt.has_value() ? topk_idx_opt.value().size(2) : num_k64;
 
@@ -2708,11 +2757,16 @@ std::vector<torch::Tensor> open_vsqa_compute_kv_mean(
     torch::Tensor k, // [B, H_kv, N_k, D] BF16
     torch::Tensor v  // [B, H_kv, N_k, D] BF16
 ) {
+    TORCH_CHECK(k.is_cuda() && v.is_cuda(), "k, v must be CUDA tensors");
+    TORCH_CHECK(k.device() == v.device(), "k, v must reside on the same CUDA device");
     TORCH_CHECK(k.dim() == 4 && v.dim() == 4, "k, v must be 4D [B, H_kv, N_k, D]");
+    TORCH_CHECK(k.sizes() == v.sizes(), "k and v shapes must match");
     TORCH_CHECK(k.dtype() == torch::kBFloat16 && v.dtype() == torch::kBFloat16, "k, v must be BF16");
+    const c10::cuda::CUDAGuard device_guard(k.device());
     if (!k.is_contiguous()) k = k.contiguous();
     if (!v.is_contiguous()) v = v.contiguous();
     const int B = k.size(0), H_kv = k.size(1), N_k = k.size(2), D = k.size(3);
+    TORCH_CHECK(B > 0 && H_kv > 0 && N_k > 0, "B, H_kv, N_k must be positive");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     const int bh_kv = B * H_kv;
     auto stream = at::cuda::getCurrentCUDAStream().stream();
@@ -2748,11 +2802,16 @@ std::vector<torch::Tensor> open_vsqa_quant_kv_blocks(
     c10::optional<torch::Tensor> k_mean_opt,     // [B*H_kv, D] BF16 nullable
     c10::optional<torch::Tensor> v_mean_opt      // [B*H_kv, D] BF16 nullable
 ) {
+    TORCH_CHECK(k_chunk.is_cuda() && v_chunk.is_cuda(), "k_chunk, v_chunk must be CUDA tensors");
+    TORCH_CHECK(k_chunk.device() == v_chunk.device(), "k_chunk, v_chunk must reside on the same CUDA device");
     TORCH_CHECK(k_chunk.dim() == 4 && v_chunk.dim() == 4, "k_chunk, v_chunk must be 4D [B, H_kv, M, D]");
+    TORCH_CHECK(k_chunk.sizes() == v_chunk.sizes(), "k_chunk and v_chunk shapes must match");
     TORCH_CHECK(k_chunk.dtype() == torch::kBFloat16 && v_chunk.dtype() == torch::kBFloat16, "k_chunk, v_chunk must be BF16");
+    const c10::cuda::CUDAGuard device_guard(k_chunk.device());
     if (!k_chunk.is_contiguous()) k_chunk = k_chunk.contiguous();
     if (!v_chunk.is_contiguous()) v_chunk = v_chunk.contiguous();
     const int B = k_chunk.size(0), H_kv = k_chunk.size(1), M = k_chunk.size(2), D = k_chunk.size(3);
+    TORCH_CHECK(B > 0 && H_kv > 0 && M > 0, "B, H_kv, M must be positive");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     const int bh_kv = B * H_kv;
     const int num_k64 = (M + 63) / 64;
@@ -2809,14 +2868,21 @@ torch::Tensor open_vsqa_forward_prequant_kv(
     int p_scale_mode,
     bool use_d64_bn128
 ) {
+    TORCH_CHECK(q.is_cuda() && k_fp4.is_cuda() && k_sf.is_cuda() && v_fp4.is_cuda() && v_sf.is_cuda(), "All tensors must be CUDA tensors");
+    TORCH_CHECK(q.device() == k_fp4.device() && q.device() == k_sf.device() && q.device() == v_fp4.device() && q.device() == v_sf.device(),
+                "All tensors must reside on the same CUDA device");
     TORCH_CHECK(q.dim() == 4 && q.dtype() == torch::kBFloat16, "q must be 4D BF16 [B, H_q, N_q, D]");
+    const c10::cuda::CUDAGuard device_guard(q.device());
     if (!q.is_contiguous()) q = q.contiguous();
     const int B = q.size(0), H_q = q.size(1), N_q = q.size(2), D = q.size(3);
+    TORCH_CHECK(B > 0 && H_q > 0 && N_q > 0 && seqlen_k > 0, "B, H_q, N_q, seqlen_k must be positive");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
+    TORCH_CHECK(p_scale_mode == 16 || p_scale_mode == 64, "p_scale_mode must be 16 or 64");
     const int bh_q = B * H_q;
     const int bh_kv = k_fp4.size(0);
     const int k_stride_blocks = k_fp4.size(1);
-    TORCH_CHECK(bh_q % bh_kv == 0, "B*H_q must be divisible by B*H_kv");
+    TORCH_CHECK(bh_kv > 0 && bh_q % bh_kv == 0, "B*H_q must be divisible by B*H_kv");
+    TORCH_CHECK((seqlen_k + 63) / 64 <= k_stride_blocks, "seqlen_k exceeds preallocated KV cache blocks");
     const int gqa_ratio = bh_q / bh_kv;
     const int num_q128 = (N_q + 127) / 128;
 
@@ -2838,15 +2904,24 @@ torch::Tensor open_vsqa_forward_prequant_kv(
     torch::Tensor vm_c;
     const __nv_bfloat16* vm_ptr = nullptr;
     if (v_mean_opt.has_value()) {
-        vm_c = v_mean_opt.value().contiguous();
+        const auto& vm = v_mean_opt.value();
+        TORCH_CHECK(vm.is_cuda() && vm.device() == q.device(), "v_mean must be on the same CUDA device as q");
+        TORCH_CHECK(vm.scalar_type() == torch::kBFloat16, "v_mean must be bfloat16");
+        TORCH_CHECK(vm.numel() == bh_kv * D, "v_mean must have B*H_kv*D elements");
+        vm_c = vm.contiguous();
         vm_ptr = reinterpret_cast<const __nv_bfloat16*>(vm_c.data_ptr<at::BFloat16>());
     }
     torch::Tensor tki_contig;
     const int32_t* tki_ptr = nullptr;
     int topk_k64 = (seqlen_k + 63) / 64;
     if (topk_idx_opt.has_value()) {
-        tki_contig = topk_idx_opt.value().to(torch::kInt32).contiguous();
+        const auto& tki = topk_idx_opt.value();
+        TORCH_CHECK(tki.is_cuda() && tki.device() == q.device(), "topk_idx must be on the same CUDA device as q");
+        TORCH_CHECK(tki.dim() == 3 || tki.dim() == 4, "topk_idx must be 3D [B*H_q, num_q128, K] or 4D [B, H_q, num_q128, K]");
+        tki_contig = tki.to(torch::kInt32).contiguous();
         topk_k64 = tki_contig.size(-1);
+        TORCH_CHECK(topk_k64 > 0 && tki_contig.numel() == static_cast<int64_t>(bh_q) * num_q128 * topk_k64,
+                    "topk_idx shape does not match [B, H_q, ceil(N_q/128), K_sel]");
         tki_ptr = tki_contig.data_ptr<int32_t>();
     }
 
@@ -2895,7 +2970,8 @@ torch::Tensor open_vsqa_forward_prequant_kv(
                 vsqa_universal_nvfp4_kernel<64, false, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
         }
     }
-    TORCH_CHECK(cudaGetLastError() == cudaSuccess);
+    cudaError_t err = cudaGetLastError();
+    TORCH_CHECK(err == cudaSuccess, "CUDA error: ", cudaGetErrorString(err));
     return out;
 }
 
@@ -2911,16 +2987,22 @@ torch::Tensor open_vsqa_forward_bf16(
     int p_scale_mode,
     bool use_d64_bn128
 ) {
+    TORCH_CHECK(q.is_cuda() && k.is_cuda() && v.is_cuda(), "q, k, v must be CUDA tensors");
+    TORCH_CHECK(q.device() == k.device() && q.device() == v.device(), "q, k, v must reside on the same CUDA device");
     TORCH_CHECK(q.dim() == 4 && k.dim() == 4 && v.dim() == 4, "q, k, v must be 4D [B, H, N, D]");
     TORCH_CHECK(q.dtype() == torch::kBFloat16 && k.dtype() == torch::kBFloat16 && v.dtype() == torch::kBFloat16, "q, k, v must be BF16");
+    const c10::cuda::CUDAGuard device_guard(q.device());
     if (!q.is_contiguous()) q = q.contiguous();
     if (!k.is_contiguous()) k = k.contiguous();
     if (!v.is_contiguous()) v = v.contiguous();
 
     const int B = q.size(0), H_q = q.size(1), N_q = q.size(2), D = q.size(3);
     const int H_kv = k.size(1), N_k = k.size(2);
+    TORCH_CHECK(B > 0 && H_q > 0 && H_kv > 0 && N_q > 0 && N_k > 0, "Batch, heads, and sequence lengths must be positive");
+    TORCH_CHECK(k.size(0) == B && k.size(3) == D && k.sizes() == v.sizes(), "Incompatible q/k/v shapes");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     TORCH_CHECK(H_q % H_kv == 0, "H_q must be divisible by H_kv (GQA)");
+    TORCH_CHECK(p_scale_mode == 16 || p_scale_mode == 64, "p_scale_mode must be 16 or 64");
     const int bh_q = B * H_q, bh_kv = B * H_kv;
     const int gqa_ratio = H_q / H_kv;
     const int num_q128 = (N_q + 127) / 128;
@@ -2989,8 +3071,13 @@ torch::Tensor open_vsqa_forward_bf16(
     const int32_t* tki_ptr = nullptr;
     int topk_k64 = num_k64;
     if (topk_idx_opt.has_value()) {
-        tki_contig = topk_idx_opt.value().to(torch::kInt32).contiguous();
+        const auto& tki = topk_idx_opt.value();
+        TORCH_CHECK(tki.is_cuda() && tki.device() == q.device(), "topk_idx must be on the same CUDA device as q");
+        TORCH_CHECK(tki.dim() == 3 || tki.dim() == 4, "topk_idx must be 3D [B*H_q, num_q128, K] or 4D [B, H_q, num_q128, K]");
+        tki_contig = tki.to(torch::kInt32).contiguous();
         topk_k64 = tki_contig.size(-1);
+        TORCH_CHECK(topk_k64 > 0 && tki_contig.numel() == static_cast<int64_t>(bh_q) * num_q128 * topk_k64,
+                    "topk_idx shape does not match [B, H_q, ceil(N_q/128), K_sel]");
         tki_ptr = tki_contig.data_ptr<int32_t>();
     }
 

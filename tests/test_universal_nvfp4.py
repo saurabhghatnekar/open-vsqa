@@ -145,3 +145,58 @@ def test_streaming_frozen_kv_cache_chunked_and_decode(D, Hq, Hkv):
     cos_ac = F.cosine_similarity((out_all - v_dc).reshape(-1), (ref_all - v_dc).reshape(-1), dim=0).item()
     assert cos_full > 0.9999, f"Streaming full cos too low: {cos_full}"
     assert cos_ac > 0.975, f"Streaming AC-only cos too low: {cos_ac}"
+
+
+@pytest.mark.parametrize(
+    "B,Hq,Hkv,Nq,Nk,D,dtype,causal,p_mode,bn128",
+    [
+        (1, 16, 4, 512, 512, 128, torch.bfloat16, True, 16, False),
+        (1, 12, 12, 512, 512, 64, torch.bfloat16, False, 64, False),
+        (1, 8, 4, 256, 512, 128, torch.float16, True, 16, False),
+    ],
+)
+def test_torch_compile_fullgraph(B, Hq, Hkv, Nq, Nk, D, dtype, causal, p_mode, bn128):
+    """Verify open_vsqa.attention traces cleanly with torch.compile(fullgraph=True)."""
+    _require_blackwell()
+    torch.manual_seed(99)
+    q = torch.randn((B, Hq, Nq, D), dtype=dtype, device="cuda")
+    k = torch.randn((B, Hkv, Nk, D), dtype=dtype, device="cuda") + 6.0
+    v = torch.randn((B, Hkv, Nk, D), dtype=dtype, device="cuda") + 4.0
+
+    def fn(q_, k_, v_):
+        return open_vsqa.attention(
+            q_,
+            k_,
+            v_,
+            is_causal=causal,
+            p_scale_mode=p_mode,
+            use_d64_bn128=bn128,
+        )
+
+    eager = fn(q, k, v)
+    compiled = torch.compile(fn, fullgraph=True)
+    out = compiled(q, k, v)
+    assert out.shape == eager.shape
+    assert out.dtype == dtype
+    assert torch.equal(out, eager), f"Compiled output diverged from eager: max_diff={(out - eager).abs().max().item()}"
+
+
+def test_cuda_validation_guards():
+    """Verify invalid arguments raise clean errors on CUDA without device-side faults."""
+    _require_blackwell()
+    q = torch.randn((1, 8, 128, 128), dtype=torch.bfloat16, device="cuda")
+    k = torch.randn((1, 4, 128, 128), dtype=torch.bfloat16, device="cuda")
+    v = torch.randn((1, 4, 128, 128), dtype=torch.bfloat16, device="cuda")
+
+    with pytest.raises(ValueError, match="p_scale_mode"):
+        open_vsqa.attention(q, k, v, p_scale_mode=32)
+
+    # Also test C++ extension TORCH_CHECK directly (bypassing Python validation)
+    ext = open_vsqa.load_extension()
+    with pytest.raises(RuntimeError, match="p_scale_mode"):
+        ext.open_vsqa_forward_bf16(q, k, v, None, 0.0883883, False, True, True, 32, False)
+
+    cpu_topk = torch.zeros((1, 8, 1, 2), dtype=torch.int32)
+    with pytest.raises(RuntimeError, match="CUDA"):
+        ext.open_vsqa_forward_bf16(q, k, v, cpu_topk, 0.0883883, False, True, True, 16, False)
+

@@ -56,7 +56,14 @@ image = (
     .add_local_file(ROOT / "README.md", "/app/README.md")
     .add_local_file(ROOT / "open_vsqa" / "__init__.py", "/app/open_vsqa/__init__.py")
     .add_local_file(ROOT / "open_vsqa" / "kv_cache.py", "/app/open_vsqa/kv_cache.py")
+    .add_local_file(ROOT / "tests" / "test_api_and_cpu.py", "/app/tests/test_api_and_cpu.py")
     .add_local_file(ROOT / "tests" / "test_universal_nvfp4.py", "/app/tests/test_universal_nvfp4.py")
+    .add_local_file(ROOT / "docs" / "rigorous_audit_v02.json", "/app/docs/rigorous_audit_v02.json")
+    .add_local_file(
+        ROOT / "docs" / "vbench_official_hybrid_s4_last10_480p_s4_seeds1.json",
+        "/app/docs/vbench_official_hybrid_s4_last10_480p_s4_seeds1.json",
+    )
+    .add_local_file(ROOT / "docs" / "human_ab_results.json", "/app/docs/human_ab_results.json")
     .add_local_file(ROOT / "kernels" / "vsqa_sm120.cu", "/app/kernels/vsqa_sm120.cu")
     .add_local_file(ROOT / "kernels" / "dit_ops_sm120.cu", "/app/kernels/dit_ops_sm120.cu")
 )
@@ -657,8 +664,44 @@ def run_rigorous_audit():
     }
 
 
+@app.function(
+    image=image,
+    gpu="RTX-PRO-6000",
+    timeout=900,
+)
+def run_pytest_ci():
+    import importlib
+    import torch
+
+    os.chdir("/app")
+    props = torch.cuda.get_device_properties(0)
+    print(f"GPU: {props.name} ({props.multi_processor_count} SMs, sm_{props.major}{props.minor}), PyTorch {torch.__version__}", flush=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest"], check=True)
+    env = os.environ.copy()
+    env["CC"] = "gcc"
+    env["CXX"] = "g++"
+    env["LDSHARED"] = "g++ -pthread -shared"
+    env["LDCXXSHARED"] = "g++ -pthread -shared"
+    env["MAX_JOBS"] = "8"
+    t0 = time.perf_counter()
+    subprocess.run([sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-deps", "-e", "."], env=env, check=True)
+    pip_s = time.perf_counter() - t0
+    print(f"AOT pip install -e . succeeded in {pip_s:.1f}s", flush=True)
+    sys.path.insert(0, "/app")
+    importlib.invalidate_caches()
+    import open_vsqa._C  # noqa: F401
+    import open_vsqa._dit_ops  # noqa: F401
+    print("Verified AOT extensions open_vsqa._C and open_vsqa._dit_ops loaded cleanly.", flush=True)
+    subprocess.run([sys.executable, "-m", "pytest", "-v", "tests/"], check=True)
+    return {"gpu": props.name, "sm": f"sm_{props.major}{props.minor}", "torch": torch.__version__, "pip_install_s": round(pip_s, 1)}
+
+
 @app.local_entrypoint()
-def main():
+def main(pytest_only: bool = False):
+    if pytest_only:
+        res = run_pytest_ci.remote()
+        print("Blackwell CI PASS:", json.dumps(res, indent=2))
+        return
     res = run_rigorous_audit.remote()
     out_path = ROOT / "docs" / "rigorous_audit_v02.json"
     out_path.write_text(json.dumps(res, indent=2))

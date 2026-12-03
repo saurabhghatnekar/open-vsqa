@@ -8,8 +8,22 @@ Usage:
 """
 
 import os
+import shutil
+import sys
+import sysconfig
 from pathlib import Path
 from setuptools import find_packages, setup
+
+# On Linux (e.g. python-build-standalone / Modal / uv images), sysconfig may advertise
+# `clang++` even when only `gcc`/`g++` is installed. Fall back cleanly to `g++` so
+# `pip install --no-build-isolation -e .` works out of the box.
+if sys.platform.startswith("linux") and "CXX" not in os.environ:
+    cfg_cxx = (sysconfig.get_config_var("CXX") or "").split()
+    if cfg_cxx and shutil.which(cfg_cxx[0]) is None and shutil.which("g++") is not None:
+        os.environ.setdefault("CC", "gcc")
+        os.environ["CXX"] = "g++"
+        os.environ.setdefault("LDSHARED", "g++ -pthread -shared")
+        os.environ.setdefault("LDCXXSHARED", "g++ -pthread -shared")
 
 ROOT = Path(__file__).resolve().parent
 ext_modules = []
