@@ -1,0 +1,117 @@
+{
+  "independent_raters_only": {
+    "exclude_authors": true,
+    "n_raters": 9,
+    "votes_per_rater_sorted": [
+      12,
+      10,
+      10,
+      10,
+      10,
+      10,
+      10,
+      9,
+      5
+    ],
+    "total_votes": 86,
+    "unique_pairs_covered": 57,
+    "total_pairs": 60,
+    "median_decision_s": 19.9,
+    "comparisons": {
+      "hybrid_s4_full": {
+        "pairs_covered": 28,
+        "open_vsqa_win": 15,
+        "tie": 11,
+        "bf16_sla_win": 18,
+        "total": 44,
+        "win_or_tie_pct": 59.1,
+        "win_or_tie_ci95_pct": [
+          44.4,
+          72.3
+        ],
+        "non_tie_win_pct": 45.5,
+        "non_tie_ci95_pct": [
+          29.8,
+          62.0
+        ],
+        "binomial_p_two_sided": 0.7283
+      },
+      "vsqa_v5_all": {
+        "pairs_covered": 29,
+        "open_vsqa_win": 14,
+        "tie": 9,
+        "bf16_sla_win": 19,
+        "total": 42,
+        "win_or_tie_pct": 54.8,
+        "win_or_tie_ci95_pct": [
+          39.9,
+          68.8
+        ],
+        "non_tie_win_pct": 42.4,
+        "non_tie_ci95_pct": [
+          27.2,
+          59.2
+        ],
+        "binomial_p_two_sided": 0.4869
+      }
+    }
+  },
+  "all_raters_sensitivity": {
+    "exclude_authors": false,
+    "n_raters": 10,
+    "votes_per_rater_sorted": [
+      12,
+      10,
+      10,
+      10,
+      10,
+      10,
+      10,
+      9,
+      5,
+      5
+    ],
+    "total_votes": 91,
+    "unique_pairs_covered": 60,
+    "total_pairs": 60,
+    "median_decision_s": 20.5,
+    "comparisons": {
+      "hybrid_s4_full": {
+        "pairs_covered": 30,
+        "open_vsqa_win": 15,
+        "tie": 11,
+        "bf16_sla_win": 21,
+        "total": 47,
+        "win_or_tie_pct": 55.3,
+        "win_or_tie_ci95_pct": [
+          41.2,
+          68.6
+        ],
+        "non_tie_win_pct": 41.7,
+        "non_tie_ci95_pct": [
+          27.1,
+          57.8
+        ],
+        "binomial_p_two_sided": 0.405
+      },
+      "vsqa_v5_all": {
+        "pairs_covered": 30,
+        "open_vsqa_win": 14,
+        "tie": 9,
+        "bf16_sla_win": 21,
+        "total": 44,
+        "win_or_tie_pct": 52.3,
+        "win_or_tie_ci95_pct": [
+          37.9,
+          66.2
+        ],
+        "non_tie_win_pct": 40.0,
+        "non_tie_ci95_pct": [
+          25.6,
+          56.4
+        ],
+        "binomial_p_two_sided": 0.3105
+      }
+    }
+  }
+}

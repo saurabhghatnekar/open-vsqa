@@ -297,8 +297,10 @@ constexpr int BN = 64;
 constexpr int HEAD_DIM = 128;
 constexpr int K_STRIDE_B = 80;
 constexpr int V_STRIDE_B = 48;
-constexpr float P_SCALE_BOOST = 256.0f;
-constexpr float P_SCALE_INV   = 1.0f / 256.0f;
+// 1536.0 = 6 * 256: maps peak pm_d6 = 1/6 -> exact power-of-2 256.0 in UE4M3
+// (eliminates +3.125% 42.67->44.0 E4M3 peak bias & adds 6x tail dynamic range)
+constexpr float P_SCALE_BOOST = 1536.0f;
+constexpr float P_SCALE_INV   = 1.0f / 1536.0f;
 constexpr float LOG2E         = 1.4426950408889634f;
 constexpr float LOG2_6        = 2.584962500721156f;
 
@@ -1943,7 +1945,7 @@ vsqa_universal_nvfp4_kernel(
         int max_k = min(seqlen_k - 1, max_q + causal_offset);
         total_steps = (max_k >= 0) ? (max_k / 64 + 1) : 0;
     } else {
-        total_steps = num_k64;
+        total_steps = (seqlen_k + 63) / 64;
     }
 
     __shared__ KVStageUniv<D_HEAD> stages[NUM_STAGES];
@@ -2259,7 +2261,11 @@ __global__ void fast_kv_mean_universal_kernel(
     float acc = 0.0f;
     int count = 0;
     const int step = ROW_STRIDE_T * stride;
-    for (int tok = r_id * stride; tok < N_k; tok += step) {
+    // Skip tok=0 for K_mean when N_k > 32 so LLM BOS attention-sink massive key activations don't
+    // skew channel shift, while keeping tok=0 in V_mean so heavily-attended sink values stay centered
+    // (Smooth-K/V is algebraically exact for ANY constant channel shift vector).
+    const int tok0 = (!is_v && N_k > 32) ? 1 : 0;
+    for (int tok = tok0 + r_id * stride; tok < N_k; tok += step) {
         acc += __bfloat162float(src[static_cast<int64_t>(tok) * D_HEAD + d]);
         count += 1;
     }
@@ -2495,7 +2501,7 @@ vsqa_universal_d64_bn128_kernel(
         int max_k = min(seqlen_k - 1, max_q + causal_offset);
         total_k64 = (max_k >= 0) ? (max_k / 64 + 1) : 0;
     } else {
-        total_k64 = num_k64;
+        total_k64 = (seqlen_k + 63) / 64;
     }
     const int num_pairs = (total_k64 + 1) >> 1;
 
@@ -2698,6 +2704,201 @@ vsqa_universal_d64_bn128_kernel(
     write_tile(qB_tok0, qB_tok1, oB, lB0, lB1);
 }
 
+std::vector<torch::Tensor> open_vsqa_compute_kv_mean(
+    torch::Tensor k, // [B, H_kv, N_k, D] BF16
+    torch::Tensor v  // [B, H_kv, N_k, D] BF16
+) {
+    TORCH_CHECK(k.dim() == 4 && v.dim() == 4, "k, v must be 4D [B, H_kv, N_k, D]");
+    TORCH_CHECK(k.dtype() == torch::kBFloat16 && v.dtype() == torch::kBFloat16, "k, v must be BF16");
+    if (!k.is_contiguous()) k = k.contiguous();
+    if (!v.is_contiguous()) v = v.contiguous();
+    const int B = k.size(0), H_kv = k.size(1), N_k = k.size(2), D = k.size(3);
+    TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
+    const int bh_kv = B * H_kv;
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    auto bf_opts = k.options().dtype(torch::kBFloat16);
+    auto k_mean = torch::empty({bh_kv, D}, bf_opts);
+    auto v_mean = torch::empty({bh_kv, D}, bf_opts);
+    int mean_stride = (N_k <= 4096) ? 1 : ((N_k <= 16384) ? 4 : 8);
+    dim3 mgrid(2, bh_kv);
+    if (D == 128) {
+        fast_kv_mean_universal_kernel<128><<<mgrid, 256, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(k.data_ptr<at::BFloat16>()),
+            reinterpret_cast<const __nv_bfloat16*>(v.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(k_mean.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(v_mean.data_ptr<at::BFloat16>()),
+            N_k, mean_stride
+        );
+    } else {
+        fast_kv_mean_universal_kernel<64><<<mgrid, 256, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(k.data_ptr<at::BFloat16>()),
+            reinterpret_cast<const __nv_bfloat16*>(v.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(k_mean.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(v_mean.data_ptr<at::BFloat16>()),
+            N_k, mean_stride
+        );
+    }
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess);
+    return {k_mean, v_mean};
+}
+
+std::vector<torch::Tensor> open_vsqa_quant_kv_blocks(
+    torch::Tensor k_chunk,                       // [B, H_kv, M, D] BF16
+    torch::Tensor v_chunk,                       // [B, H_kv, M, D] BF16
+    c10::optional<torch::Tensor> k_mean_opt,     // [B*H_kv, D] BF16 nullable
+    c10::optional<torch::Tensor> v_mean_opt      // [B*H_kv, D] BF16 nullable
+) {
+    TORCH_CHECK(k_chunk.dim() == 4 && v_chunk.dim() == 4, "k_chunk, v_chunk must be 4D [B, H_kv, M, D]");
+    TORCH_CHECK(k_chunk.dtype() == torch::kBFloat16 && v_chunk.dtype() == torch::kBFloat16, "k_chunk, v_chunk must be BF16");
+    if (!k_chunk.is_contiguous()) k_chunk = k_chunk.contiguous();
+    if (!v_chunk.is_contiguous()) v_chunk = v_chunk.contiguous();
+    const int B = k_chunk.size(0), H_kv = k_chunk.size(1), M = k_chunk.size(2), D = k_chunk.size(3);
+    TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
+    const int bh_kv = B * H_kv;
+    const int num_k64 = (M + 63) / 64;
+
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    auto u8_opts = k_chunk.options().dtype(torch::kUInt8);
+    auto k_fp4 = torch::empty({bh_kv, num_k64, 64, D / 2},  u8_opts);
+    auto k_sf  = torch::empty({bh_kv, num_k64, 64, D / 16}, u8_opts);
+    auto v_fp4 = torch::empty({bh_kv, num_k64, D,  32},     u8_opts);
+    auto v_sf  = torch::empty({bh_kv, num_k64, D,  4},      u8_opts);
+
+    torch::Tensor km_c, vm_c;
+    const __nv_bfloat16* km_ptr = nullptr;
+    const __nv_bfloat16* vm_ptr = nullptr;
+    if (k_mean_opt.has_value()) {
+        km_c = k_mean_opt.value().contiguous();
+        km_ptr = reinterpret_cast<const __nv_bfloat16*>(km_c.data_ptr<at::BFloat16>());
+    }
+    if (v_mean_opt.has_value()) {
+        vm_c = v_mean_opt.value().contiguous();
+        vm_ptr = reinterpret_cast<const __nv_bfloat16*>(vm_c.data_ptr<at::BFloat16>());
+    }
+
+    if (D == 128) {
+        quant_x_universal_nvfp4_kernel<128><<<dim3(num_k64, bh_kv), 256, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(k_chunk.data_ptr<at::BFloat16>()), km_ptr,
+            k_fp4.data_ptr<uint8_t>(), k_sf.data_ptr<uint8_t>(), M, num_k64, 64);
+        quant_v_transpose_universal_nvfp4_kernel<128><<<dim3(num_k64, bh_kv), 128, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(v_chunk.data_ptr<at::BFloat16>()), vm_ptr,
+            v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(), M, num_k64);
+    } else {
+        quant_x_universal_nvfp4_kernel<64><<<dim3(num_k64, bh_kv), 128, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(k_chunk.data_ptr<at::BFloat16>()), km_ptr,
+            k_fp4.data_ptr<uint8_t>(), k_sf.data_ptr<uint8_t>(), M, num_k64, 64);
+        quant_v_transpose_universal_nvfp4_kernel<64><<<dim3(num_k64, bh_kv), 64, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(v_chunk.data_ptr<at::BFloat16>()), vm_ptr,
+            v_fp4.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(), M, num_k64);
+    }
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess);
+    return {k_fp4, k_sf, v_fp4, v_sf};
+}
+
+torch::Tensor open_vsqa_forward_prequant_kv(
+    torch::Tensor q,                             // [B, H_q, N_q, D] BF16
+    torch::Tensor k_fp4,                         // [B*H_kv, max_k64, 64, D/2] uint8
+    torch::Tensor k_sf,                          // [B*H_kv, max_k64, 64, D/16] uint8
+    torch::Tensor v_fp4,                         // [B*H_kv, max_k64, D, 32] uint8
+    torch::Tensor v_sf,                          // [B*H_kv, max_k64, D, 4] uint8
+    c10::optional<torch::Tensor> v_mean_opt,     // [B*H_kv, D] BF16 nullable
+    c10::optional<torch::Tensor> topk_idx_opt,
+    int seqlen_k,
+    double sm_scale,
+    bool is_causal,
+    int p_scale_mode,
+    bool use_d64_bn128
+) {
+    TORCH_CHECK(q.dim() == 4 && q.dtype() == torch::kBFloat16, "q must be 4D BF16 [B, H_q, N_q, D]");
+    if (!q.is_contiguous()) q = q.contiguous();
+    const int B = q.size(0), H_q = q.size(1), N_q = q.size(2), D = q.size(3);
+    TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
+    const int bh_q = B * H_q;
+    const int bh_kv = k_fp4.size(0);
+    const int k_stride_blocks = k_fp4.size(1);
+    TORCH_CHECK(bh_q % bh_kv == 0, "B*H_q must be divisible by B*H_kv");
+    const int gqa_ratio = bh_q / bh_kv;
+    const int num_q128 = (N_q + 127) / 128;
+
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    auto u8_opts = q.options().dtype(torch::kUInt8);
+    auto bf_opts = q.options().dtype(torch::kBFloat16);
+    auto q_fp4 = torch::empty({bh_q, num_q128, 128, D / 2},  u8_opts);
+    auto q_sf  = torch::empty({bh_q, num_q128, 128, D / 16}, u8_opts);
+    if (D == 128) {
+        quant_x_universal_nvfp4_kernel<128><<<dim3(num_q128, bh_q), 256, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(q.data_ptr<at::BFloat16>()), nullptr,
+            q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(), N_q, num_q128, 128);
+    } else {
+        quant_x_universal_nvfp4_kernel<64><<<dim3(num_q128, bh_q), 128, 0, stream>>>(
+            reinterpret_cast<const __nv_bfloat16*>(q.data_ptr<at::BFloat16>()), nullptr,
+            q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(), N_q, num_q128, 128);
+    }
+
+    torch::Tensor vm_c;
+    const __nv_bfloat16* vm_ptr = nullptr;
+    if (v_mean_opt.has_value()) {
+        vm_c = v_mean_opt.value().contiguous();
+        vm_ptr = reinterpret_cast<const __nv_bfloat16*>(vm_c.data_ptr<at::BFloat16>());
+    }
+    torch::Tensor tki_contig;
+    const int32_t* tki_ptr = nullptr;
+    int topk_k64 = (seqlen_k + 63) / 64;
+    if (topk_idx_opt.has_value()) {
+        tki_contig = topk_idx_opt.value().to(torch::kInt32).contiguous();
+        topk_k64 = tki_contig.size(-1);
+        tki_ptr = tki_contig.data_ptr<int32_t>();
+    }
+
+    auto out = torch::empty({B, H_q, N_q, D}, bf_opts);
+    dim3 grid(num_q128, bh_q);
+    const uint8_t* qp = q_fp4.data_ptr<uint8_t>(), *qsf = q_sf.data_ptr<uint8_t>();
+    const uint8_t* kp = k_fp4.data_ptr<uint8_t>(), *ksf = k_sf.data_ptr<uint8_t>();
+    const uint8_t* vp = v_fp4.data_ptr<uint8_t>(), *vsf = v_sf.data_ptr<uint8_t>();
+    __nv_bfloat16* op = reinterpret_cast<__nv_bfloat16*>(out.data_ptr<at::BFloat16>());
+    float sc = static_cast<float>(sm_scale);
+
+    if (D == 128) {
+        if (is_causal) {
+            if (p_scale_mode == 64)
+                vsqa_universal_nvfp4_kernel<128, true, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+            else
+                vsqa_universal_nvfp4_kernel<128, true, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+        } else {
+            if (p_scale_mode == 64)
+                vsqa_universal_nvfp4_kernel<128, false, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+            else
+                vsqa_universal_nvfp4_kernel<128, false, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+        }
+    } else if (use_d64_bn128) {
+        if (is_causal) {
+            if (p_scale_mode == 64)
+                vsqa_universal_d64_bn128_kernel<true, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+            else
+                vsqa_universal_d64_bn128_kernel<true, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+        } else {
+            if (p_scale_mode == 64)
+                vsqa_universal_d64_bn128_kernel<false, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+            else
+                vsqa_universal_d64_bn128_kernel<false, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+        }
+    } else {
+        if (is_causal) {
+            if (p_scale_mode == 64)
+                vsqa_universal_nvfp4_kernel<64, true, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+            else
+                vsqa_universal_nvfp4_kernel<64, true, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+        } else {
+            if (p_scale_mode == 64)
+                vsqa_universal_nvfp4_kernel<64, false, 64><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+            else
+                vsqa_universal_nvfp4_kernel<64, false, 16><<<grid, 128, 0, stream>>>(qp, qsf, kp, ksf, vp, vsf, vm_ptr, tki_ptr, op, N_q, seqlen_k, num_q128, k_stride_blocks, topk_k64, gqa_ratio, sc);
+        }
+    }
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess);
+    return out;
+}
+
 torch::Tensor open_vsqa_forward_bf16(
     torch::Tensor q,                            // [B, H_q, N_q, D] BF16
     torch::Tensor k,                            // [B, H_kv, N_k, D] BF16
@@ -2855,4 +3056,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("quant_v_transpose_universal_nvfp4", &open_vsqa::quant_v_transpose_universal_nvfp4, "Universal transposed V NVFP4 quantizer (d=64/128, arbitrary N, fused Smooth-V)");
     m.def("vsqa_universal_nvfp4", &open_vsqa::vsqa_universal_nvfp4, "Universal sm_120a NVFP4 attention (d=64/128, causal/bidir, GQA, arbitrary N, dense/sparse)");
     m.def("open_vsqa_forward_bf16", &open_vsqa::open_vsqa_forward_bf16, "Single-call C++ fused Smooth-K/V + NVFP4 quant + universal attention (d=64 BN=128 & d=128)");
+    m.def("open_vsqa_compute_kv_mean", &open_vsqa::open_vsqa_compute_kv_mean, "Compute BOS-excluded Smooth-K/V channel anchors [B*H_kv, D]");
+    m.def("open_vsqa_quant_kv_blocks", &open_vsqa::open_vsqa_quant_kv_blocks, "Quantize BF16 KV chunk into 64-token NVFP4 cache blocks using frozen Smooth-K/V anchors");
+    m.def("open_vsqa_forward_prequant_kv", &open_vsqa::open_vsqa_forward_prequant_kv, "Universal NVFP4 attention directly over persistent pre-quantized NVFP4 KV cache");
 }

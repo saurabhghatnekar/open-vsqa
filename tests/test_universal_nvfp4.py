@@ -58,8 +58,19 @@ def test_universal_attention_accuracy(B, Hq, Hkv, Nq, Nk, D, causal, dc, p_mode,
     cos = F.cosine_similarity(out.reshape(-1), ref.reshape(-1), dim=0).item()
     rel_l2 = (out - ref).norm().item() / ref.norm().item()
     if dc:
-        assert cos > 0.9999, f"Expected cos > 0.9999 under DC outliers, got {cos}"
-        assert rel_l2 < 0.01, f"Expected rel_l2 < 0.01 under DC outliers, got {rel_l2}"
+        assert cos > 0.9999, f"Expected full cos > 0.9999 under DC outliers, got {cos}"
+        assert rel_l2 < 0.01, f"Expected full rel_l2 < 0.01 under DC outliers, got {rel_l2}"
+        # Also verify mean-removed AC accuracy relative to the BF16 output rounding ceiling
+        # (for long i.i.d. Gaussian sequences under 8x DC offsets, std(ref - v_mean) ~ 0.03 while
+        # BF16 ULP at |v_mean|=8 is 0.0625, bounding even an exact FP32 oracle cast to BF16).
+        v_mean = v_ref.mean(dim=2, keepdim=True)
+        bf16_oracle = ref.to(torch.bfloat16).float()
+        cos_ac_bf16 = F.cosine_similarity((bf16_oracle - v_mean).reshape(-1), (ref - v_mean).reshape(-1), dim=0).item()
+        cos_ac = F.cosine_similarity((out - v_mean).reshape(-1), (ref - v_mean).reshape(-1), dim=0).item()
+        assert cos_ac >= cos_ac_bf16 - 0.04, (
+            f"Expected AC-only cos >= bf16_oracle - 0.04 ({cos_ac_bf16 - 0.04:.4f}), "
+            f"got {cos_ac:.4f} (bf16_oracle={cos_ac_bf16:.4f})"
+        )
     else:
         assert cos > 0.975, f"Expected cos > 0.975 on Gaussian, got {cos}"
 
@@ -82,3 +93,55 @@ def test_block_sparse_exact_mask():
     out = open_vsqa.attention(q, k, v, topk_idx=topk, p_scale_mode=16).float()
     cos = F.cosine_similarity(out.reshape(-1), ref.reshape(-1), dim=0).item()
     assert cos > 0.9999, f"Sparse cosine too low: {cos}"
+    v_mean = v.float().mean(dim=2, keepdim=True)
+    cos_ac = F.cosine_similarity((out - v_mean).reshape(-1), (ref - v_mean).reshape(-1), dim=0).item()
+    assert cos_ac > 0.975, f"Sparse AC-only cosine too low: {cos_ac}"
+
+
+@pytest.mark.parametrize("D,Hq,Hkv", [(128, 16, 4), (64, 16, 4)])
+def test_streaming_frozen_kv_cache_chunked_and_decode(D, Hq, Hkv):
+    """Verify frozen prefill Smooth-K/V anchors across chunked prefill + 1-token streaming decode."""
+    _require_blackwell()
+    torch.manual_seed(123)
+    B, N_total = 1, 860
+    q_all = torch.randn((B, Hq, N_total, D), dtype=torch.bfloat16, device="cuda")
+    k_all = torch.randn((B, Hkv, N_total, D), dtype=torch.bfloat16, device="cuda")
+    v_all = torch.randn((B, Hkv, N_total, D), dtype=torch.bfloat16, device="cuda")
+    # Persistent structural DC channel offsets (like real Transformer K/V biases)
+    dc_k = torch.randn((B, Hkv, 1, D), dtype=torch.bfloat16, device="cuda") * 10.0
+    dc_v = torch.randn((B, Hkv, 1, D), dtype=torch.bfloat16, device="cuda") * 8.0
+    k_all = k_all + dc_k
+    v_all = v_all + dc_v
+
+    k_ref = k_all.repeat_interleave(Hq // Hkv, dim=1).float()
+    v_ref = v_all.repeat_interleave(Hq // Hkv, dim=1).float()
+    ref_all = F.scaled_dot_product_attention(q_all.float(), k_ref, v_ref, is_causal=True)
+    v_dc = v_ref.mean(dim=2, keepdim=True)
+
+    cache = open_vsqa.OpenVSQAKVCache(B, Hkv, D, max_seqlen=1024, device="cuda")
+
+    # 1. Prefill 512 tokens -> freezes (k_mean, v_mean)
+    outs = [cache.prefill(q_all[:, :, :512], k_all[:, :, :512], v_all[:, :, :512], p_scale_mode=16)]
+    km_frozen = cache.k_mean.clone()
+    vm_frozen = cache.v_mean.clone()
+    first_blk_snapshot = cache.k_fp4[:, :8].clone()
+
+    # 2. Stream two unaligned chunks (+137 and +203 tokens = 852 total)
+    outs.append(cache.append_and_attend(q_all[:, :, 512:649], k_all[:, :, 512:649], v_all[:, :, 512:649], p_scale_mode=16))
+    outs.append(cache.append_and_attend(q_all[:, :, 649:852], k_all[:, :, 649:852], v_all[:, :, 649:852], p_scale_mode=16))
+
+    # 3. Stream 8 single-token decode steps (852 -> 860, crossing a 64-token block boundary at 832..896)
+    for t in range(852, N_total):
+        outs.append(cache.append_and_attend(q_all[:, :, t : t + 1], k_all[:, :, t : t + 1], v_all[:, :, t : t + 1], p_scale_mode=16))
+
+    # Verify zero anchor drift & zero re-quantization of completed prefill blocks
+    assert torch.equal(cache.k_mean, km_frozen), "Frozen k_mean mutated during streaming!"
+    assert torch.equal(cache.v_mean, vm_frozen), "Frozen v_mean mutated during streaming!"
+    assert torch.equal(cache.k_fp4[:, :8], first_blk_snapshot), "Completed prefill KV blocks were re-quantized!"
+    assert cache.kv_bytes() < cache.bf16_equivalent_bytes() * 0.45, "Expected >2.2x KV memory compression!"
+
+    out_all = torch.cat(outs, dim=2).float()
+    cos_full = F.cosine_similarity(out_all.reshape(-1), ref_all.reshape(-1), dim=0).item()
+    cos_ac = F.cosine_similarity((out_all - v_dc).reshape(-1), (ref_all - v_dc).reshape(-1), dim=0).item()
+    assert cos_full > 0.9999, f"Streaming full cos too low: {cos_full}"
+    assert cos_ac > 0.975, f"Streaming AC-only cos too low: {cos_ac}"

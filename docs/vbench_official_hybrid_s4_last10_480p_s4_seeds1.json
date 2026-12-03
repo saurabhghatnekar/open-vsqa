@@ -1,0 +1,74 @@
+{
+  "run_tag": "hybrid_s4_last10_480p_s4_seeds1",
+  "generation": [
+    {
+      "shard": 0,
+      "generated": 236,
+      "skipped": 0,
+      "mean_e2e_s": 2.947
+    },
+    {
+      "shard": 1,
+      "generated": 236,
+      "skipped": 0,
+      "mean_e2e_s": 2.922
+    },
+    {
+      "shard": 2,
+      "generated": 236,
+      "skipped": 0,
+      "mean_e2e_s": 2.93
+    },
+    {
+      "shard": 3,
+      "generated": 236,
+      "skipped": 0,
+      "mean_e2e_s": 2.916
+    }
+  ],
+  "vbench": {
+    "run_tag": "hybrid_s4_last10_480p_s4_seeds1",
+    "num_videos": 944,
+    "dimensions_evaluated": 16,
+    "raw_scores": {
+      "subject_consistency": 0.95723,
+      "background_consistency": 0.9543,
+      "temporal_flickering": 0.98465,
+      "motion_smoothness": 0.98119,
+      "dynamic_degree": 0.73611,
+      "aesthetic_quality": 0.66568,
+      "imaging_quality": 0.69962,
+      "object_class": 0.90506,
+      "multiple_objects": 0.84909,
+      "human_action": 0.88,
+      "color": 0.88549,
+      "spatial_relationship": 0.86455,
+      "scene": 0.37718,
+      "appearance_style": 0.19287,
+      "temporal_style": 0.24414,
+      "overall_consistency": 0.25772
+    },
+    "normalized_pct": {
+      "subject_consistency": 94.99,
+      "background_consistency": 93.81,
+      "temporal_flickering": 95.86,
+      "motion_smoothness": 94.4,
+      "dynamic_degree": 73.61,
+      "aesthetic_quality": 66.57,
+      "imaging_quality": 69.96,
+      "object_class": 90.51,
+      "multiple_objects": 84.91,
+      "human_action": 88.0,
+      "color": 88.55,
+      "spatial_relationship": 86.46,
+      "scene": 37.72,
+      "appearance_style": 67.45,
+      "temporal_style": 67.07,
+      "overall_consistency": 70.8
+    },
+    "dim_errors": {},
+    "quality_score": 84.98,
+    "semantic_score": 75.72,
+    "total_vbench_score": 83.13
+  }
+}

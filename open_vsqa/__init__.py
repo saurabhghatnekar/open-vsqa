@@ -26,8 +26,8 @@ from typing import Optional
 
 import torch
 
-__version__ = "0.2.0"
-__all__ = ["attention", "flash_attn_nvfp4", "load_extension", "__version__"]
+__version__ = "0.2.1"
+__all__ = ["attention", "flash_attn_nvfp4", "OpenVSQAKVCache", "load_extension", "__version__"]
 
 _EXT_CACHE = None
 
@@ -98,9 +98,9 @@ def attention(
         topk_idx: Optional [B, H_q, ceil(N_q/128), K_sel] int32 block-sparse indices (None => dense).
         smooth_k: Enable O(H_kv * D) softmax-invariant Smooth-K centering.
         smooth_v: Enable O(H_kv * D) register-fused Smooth-V centering.
-        p_scale_mode: 16 (Per-16 UE4M3 P scales, max fidelity) or 64 (Per-64, max throughput).
+        p_scale_mode: 16 (Per-16 UE4M3 P scales, fidelity default) or 64 (Per-64, max throughput).
         sm_scale: Softmax scale (defaults to 1 / sqrt(D)).
-        use_d64_bn128: Use double-width BN=128 kernel for D=64 (faster on long contexts).
+        use_d64_bn128: For D=64, False (default) selects the faster 3-CTA/SM BN=64 kernel; True selects the 2-CTA/SM BN=128 kernel.
         ext: Optional pre-loaded C++ extension module.
     """
     if q.ndim != 4 or k.ndim != 4 or v.ndim != 4:
@@ -127,3 +127,5 @@ def attention(
 
 
 flash_attn_nvfp4 = attention
+
+from open_vsqa.kv_cache import OpenVSQAKVCache  # noqa: E402

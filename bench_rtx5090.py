@@ -237,18 +237,22 @@ def bench_baselines_5090(vsqa_mod):
     except Exception as e:
         print(f"[baselines] SageAttention2 not installed ({e}); skipping sage2.", flush=True)
 
+    l2_flush = torch.empty(64 * 1024 * 1024, dtype=torch.int32, device="cuda")
+
     def _time_ms(fn, warmup=3, iters=12):
         for _ in range(warmup):
+            l2_flush.zero_()
             fn()
         torch.cuda.synchronize()
-        st = torch.cuda.Event(enable_timing=True)
-        ed = torch.cuda.Event(enable_timing=True)
-        st.record()
-        for _ in range(iters):
+        st = [torch.cuda.Event(enable_timing=True) for _ in range(iters)]
+        ed = [torch.cuda.Event(enable_timing=True) for _ in range(iters)]
+        for i in range(iters):
+            l2_flush.zero_()
+            st[i].record()
             fn()
-        ed.record()
+            ed[i].record()
         torch.cuda.synchronize()
-        return st.elapsed_time(ed) / iters
+        return sum(s.elapsed_time(e) for s, e in zip(st, ed)) / iters
 
     cases = [
         ("Wan2.2-14B_720p_sp0",  40, 76800, 0.00, True),
@@ -301,6 +305,17 @@ def bench_baselines_5090(vsqa_mod):
         ), warmup=3, iters=8)
 
         ms_fa2 = _time_ms(lambda: F.scaled_dot_product_attention(q_bf, k_bf, v_bf), warmup=2, iters=5) if run_dense else None
+        # Apples-to-apples BF16-in/BF16-out dense NVFP4 (includes online Smooth-K/V + FP4 quant, matching Sage3)
+        ms_vsqa_bf16_p16, ms_vsqa_bf16_p64 = None, None
+        if run_dense and hasattr(vsqa_mod, "open_vsqa_forward_bf16"):
+            ms_vsqa_bf16_p16 = _time_ms(
+                lambda: vsqa_mod.open_vsqa_forward_bf16(q_bf, k_bf, v_bf, None, sm_scale, False, True, True, 16, False),
+                warmup=3, iters=8,
+            )
+            ms_vsqa_bf16_p64 = _time_ms(
+                lambda: vsqa_mod.open_vsqa_forward_bf16(q_bf, k_bf, v_bf, None, sm_scale, False, True, True, 64, False),
+                warmup=3, iters=8,
+            )
         ms_sage3 = None
         if run_dense and sage3_fn is not None:
             try:
@@ -316,23 +331,28 @@ def bench_baselines_5090(vsqa_mod):
 
         rec = {
             "label": label, "H": H, "N": N, "sparsity": sp, "topk_k64": topk_k64,
-            "vsqa_v5_ms": round(ms_v5, 3), "vsqa_v5_tflops": round(flops_sp / (ms_v5 * 1e9), 1),
-            "vsqa_v0_ms": round(ms_v0, 3), "vsqa_v0_tflops": round(flops_sp / (ms_v0 * 1e9), 1),
+            "vsqa_prequant_v5_ms": round(ms_v5, 3), "vsqa_prequant_v5_tflops": round(flops_sp / (ms_v5 * 1e9), 1),
+            "vsqa_prequant_v0_ms": round(ms_v0, 3), "vsqa_prequant_v0_tflops": round(flops_sp / (ms_v0 * 1e9), 1),
+            "vsqa_bf16_e2e_p16_ms": round(ms_vsqa_bf16_p16, 3) if ms_vsqa_bf16_p16 else None,
+            "vsqa_bf16_e2e_p16_tflops": round(flops_dn / (ms_vsqa_bf16_p16 * 1e9), 1) if ms_vsqa_bf16_p16 else None,
+            "vsqa_bf16_e2e_p64_ms": round(ms_vsqa_bf16_p64, 3) if ms_vsqa_bf16_p64 else None,
+            "vsqa_bf16_e2e_p64_tflops": round(flops_dn / (ms_vsqa_bf16_p64 * 1e9), 1) if ms_vsqa_bf16_p64 else None,
             "triton_bf16_sla_ms": round(ms_triton, 3), "triton_bf16_sla_tflops": round(flops_sp / (ms_triton * 1e9), 1),
-            "speedup_v5_vs_triton_sla": round(ms_triton / ms_v5, 2),
+            "speedup_prequant_v5_vs_triton_sla": round(ms_triton / ms_v5, 2),
             "dense_fa2_ms": round(ms_fa2, 3) if ms_fa2 else None,
             "dense_fa2_tflops": round(flops_dn / (ms_fa2 * 1e9), 1) if ms_fa2 else None,
             "sage3_fp4_dense_ms": round(ms_sage3, 3) if ms_sage3 else None,
             "sage3_fp4_dense_tflops": round(flops_dn / (ms_sage3 * 1e9), 1) if ms_sage3 else None,
-            "speedup_v5_vs_sage3_dense": round(ms_sage3 / ms_v5, 2) if ms_sage3 else None,
+            "speedup_bf16_p16_vs_sage3_dense": round(ms_sage3 / ms_vsqa_bf16_p16, 2) if (ms_sage3 and ms_vsqa_bf16_p16) else None,
+            "speedup_bf16_p64_vs_sage3_dense": round(ms_sage3 / ms_vsqa_bf16_p64, 2) if (ms_sage3 and ms_vsqa_bf16_p64) else None,
             "sage2_dense_ms": round(ms_sage2, 3) if ms_sage2 else None,
             "sage2_dense_tflops": round(flops_dn / (ms_sage2 * 1e9), 1) if ms_sage2 else None,
         }
         rows.append(rec)
         print(
-            f"[5090 baseline] {label:23s} | v5={rec['vsqa_v5_ms']:6.3f}ms ({rec['vsqa_v5_tflops']:5.1f}T) | "
-            f"TritonSLA={rec['triton_bf16_sla_ms']:6.3f}ms ({rec['speedup_v5_vs_triton_sla']:.2f}x) | "
-            f"Sage3_FP4={rec['sage3_fp4_dense_ms']}ms ({rec['sage3_fp4_dense_tflops']}T) | FA2={rec['dense_fa2_ms']}ms",
+            f"[5090 baseline] {label:23s} | prequant_v5={rec['vsqa_prequant_v5_ms']:6.3f}ms ({rec['vsqa_prequant_v5_tflops']:5.1f}T) | "
+            f"bf16_p16={rec['vsqa_bf16_e2e_p16_ms']}ms | bf16_p64={rec['vsqa_bf16_e2e_p64_ms']}ms | "
+            f"TritonSLA={rec['triton_bf16_sla_ms']:6.3f}ms | Sage3={rec['sage3_fp4_dense_ms']}ms | FA2={rec['dense_fa2_ms']}ms",
             flush=True,
         )
         del topk_idx, q_bf, k_bf, v_bf, lut, o_tr
