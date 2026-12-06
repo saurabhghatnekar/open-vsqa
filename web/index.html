@@ -1089,9 +1089,10 @@
             <option value="720p">720p Cinema HD (7.31s 3-step · 9.63s 4-step)</option>
           </select>
           <select id="steps-select" title="Denoising Steps">
-            <option value="4" selected>4 Steps · Max Sharpness (Hybrid S4-L10 · 83.13% VBench · 1.30× RT)</option>
-            <option value="3">3 Steps · Turbo (100% NVFP4 · 1.83× RT @ 480p · 7.31s @ 720p)</option>
+            <option value="4" selected>4 Steps (Max Quality)</option>
+            <option value="3">3 Steps (Turbo · 1.83× RT @ 480p)</option>
           </select>
+          <button id="btn-hybrid-stream" class="icon-btn on" title="Toggle Hybrid S4-L10 (last 10 layers of Step 4 in BF16 = 0.996× sharpness, 83.13% VBench) vs Pure 100% NVFP4 (max speed)">Mode: Hybrid S4-L10</button>
           <button id="btn-start" class="primary">&#9654; Watch Episode</button>
           <button id="btn-pause" class="secondary" style="display:none;">Pause</button>
           <button id="btn-stop" class="danger" style="display:none;">End Episode</button>
@@ -1178,6 +1179,7 @@
           <option value="4" selected>4 Steps (Max Quality)</option>
           <option value="3">3 Steps (Turbo · JetDiffusion 3-Step Match)</option>
         </select>
+        <button id="btn-hybrid-race" class="icon-btn on" title="Toggle Hybrid S4-L10 (6.25% BF16 final-step sharpness recovery · 83.13% VBench) vs Pure 100% NVFP4">Mode: Hybrid S4-L10</button>
         <select id="cmp-sparsity">
           <option value="0.90" selected>90% Sparse</option>
           <option value="0.85">85% Sparse</option>
@@ -1682,6 +1684,7 @@
     let episodeRunId = 0;
     let paused = false;
     let subtitlesOn = true;
+    let hybridSharpness = true; // true => Hybrid S4-L10 (6.25% BF16, 0.996x Laplacian, 83.13% VBench); false => Pure 100% NVFP4
     let sceneQueue = [];   // { id, prompt, subtitle, state, e2e, directed }
     let readyBuffer = [];  // { scene, blobUrl, metrics }
     let inFlightSlots = []; // FIFO slots: { scene, done, blobUrl, metrics, error }
@@ -1956,7 +1959,7 @@
                 prompt: next.prompt,
                 resolution: res,
                 num_steps: steps,
-                hybrid_sharpness: steps === 4,
+                hybrid_sharpness: hybridSharpness && steps === 4,
                 seed: next.seed || (Math.floor(Math.random() * 899999) + 100000)
               })
             });
@@ -2255,6 +2258,39 @@
       if (e.key === "Enter") { e.preventDefault(); submitSteerInput(); }
     });
 
+    function syncHybridButtons() {
+      const sSteps = parseInt(document.getElementById("steps-select").value, 10);
+      const cSteps = parseInt(document.getElementById("cmp-steps").value, 10);
+      const bS = document.getElementById("btn-hybrid-stream");
+      const bC = document.getElementById("btn-hybrid-race");
+
+      if (sSteps === 3) {
+        bS.textContent = "Mode: Pure 100% NVFP4 (3-Step)";
+        bS.classList.remove("on");
+      } else {
+        bS.textContent = hybridSharpness ? "Mode: Hybrid S4-L10 (6.25% BF16)" : "Mode: Pure 100% NVFP4";
+        bS.classList.toggle("on", hybridSharpness);
+      }
+
+      if (cSteps === 3) {
+        bC.textContent = "Mode: Pure 100% NVFP4 (3-Step)";
+        bC.classList.remove("on");
+      } else {
+        bC.textContent = hybridSharpness ? "Mode: Hybrid S4-L10 (6.25% BF16)" : "Mode: Pure 100% NVFP4";
+        bC.classList.toggle("on", hybridSharpness);
+      }
+      MEASURED_VSQA["480p_4"] = hybridSharpness ? 2.93 : 2.71;
+      if (typeof renderPaceBars === "function") renderPaceBars();
+    }
+
+    function toggleHybridMode() {
+      hybridSharpness = !hybridSharpness;
+      syncHybridButtons();
+    }
+    document.getElementById("btn-hybrid-stream").addEventListener("click", toggleHybridMode);
+    document.getElementById("btn-hybrid-race").addEventListener("click", toggleHybridMode);
+    document.getElementById("steps-select").addEventListener("change", syncHybridButtons);
+
     // Header Utility Controls + Cinema Keyboard Shortcuts
     document.getElementById("btn-audio").addEventListener("click", (e) => {
       const next = !audioEngine.enabled;
@@ -2460,11 +2496,11 @@
           paceState = { phase: "idle", vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
         }
         updateOpponentLabels();
-        renderPaceBars();
+        syncHybridButtons();
       });
     });
     updateOpponentLabels();
-    renderPaceBars();
+    syncHybridButtons();
 
     async function runSingleSide(side, label, payload, timerEl, phEl, vidEl, prefix) {
       timerEl.className = "timer-pill running";
@@ -2592,10 +2628,11 @@
         document.getElementById("gpu-badge").textContent = `${health.gpu} · ${wakeNote}`;
 
         paceState.phase = "vsqa"; paceState.vsqaLive = true; renderPaceBars();
+        const useHybrid = hybridSharpness && baseReq.num_steps === 4;
         const mVsqa = await runSingleSide(
           "vsqa",
-          `Open-VSQA v7 sm_120a (${spPct}% sparse${baseReq.num_steps === 4 ? " · Hybrid S4-L10" : " NVFP4"})`,
-          { ...baseReq, attn_mode: "vsqa", use_dense_attn: false, hybrid_sharpness: baseReq.num_steps === 4 },
+          `Open-VSQA v7 sm_120a (${spPct}% sparse${useHybrid ? " · Hybrid S4-L10" : " · Pure 100% NVFP4"})`,
+          { ...baseReq, attn_mode: "vsqa", use_dense_attn: false, hybrid_sharpness: useHybrid },
           tV, phV, vidV, "cv"
         );
 
