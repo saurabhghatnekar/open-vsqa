@@ -146,7 +146,15 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 
 ---
 
-## Live Self-Rendering Stream Demo (`JETSTREAM` UI)
+## Self-Rendering Live Episode Demo (`JETSTREAM` UI)
 
-- **Live Stream:** https://ghatnekar-saurabh--stream-renders-itself-live-web-app.us-east.modal.run
-- **Side-by-Side Race & Benchmark:** https://ghatnekar-saurabh--stream-renders-itself-live-web-app.us-east.modal.run/#compare
+Recorded live on **1× Blackwell `RTX PRO 6000`** (`LightWan2.2-A14B` NVFP4 + `Open-VSQA v7` `sm_120a`, `480p`, 4 steps, `~2.70s` per `3.81s` scene = **`1.41×` real-time**, **`0` rebuffers**, `GPU Buffer: 1–2 scenes ahead`, with live interactive Bandersnatch story steering into *Scene #16: Rooftop Drone Ambush*):
+
+![JETSTREAM Live Self-Rendering Episode Demo on 1x Blackwell GPU](docs/jetstream_live_demo.gif)
+
+- **Full-Resolution Recording (`1280×800` H.264):** [docs/jetstream_live_demo.mp4](docs/jetstream_live_demo.mp4)
+- **Self-Host Your Own Private Instance on Modal (1× Blackwell GPU):**
+  ```bash
+  modal deploy modal_stream_app.py
+  ```
+  *(Public unauthenticated endpoint intentionally taken offline to prevent GPU abuse; `modal_stream_app.py` splits an instant CPU frontend from the `RTX-PRO-6000` worker with `scaledown_window=120`.)*
