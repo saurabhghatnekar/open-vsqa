@@ -1,0 +1,98 @@
+{
+  "run_tag": "vsqa_v7_all_720p_s4_seeds1",
+  "generation": [
+    {
+      "shard": 0,
+      "generated": 50,
+      "skipped": 68,
+      "mean_e2e_s": 9.862
+    },
+    {
+      "shard": 1,
+      "generated": 50,
+      "skipped": 68,
+      "mean_e2e_s": 9.67
+    },
+    {
+      "shard": 2,
+      "generated": 50,
+      "skipped": 68,
+      "mean_e2e_s": 9.783
+    },
+    {
+      "shard": 3,
+      "generated": 50,
+      "skipped": 68,
+      "mean_e2e_s": 9.843
+    },
+    {
+      "shard": 4,
+      "generated": 51,
+      "skipped": 67,
+      "mean_e2e_s": 9.821
+    },
+    {
+      "shard": 5,
+      "generated": 52,
+      "skipped": 66,
+      "mean_e2e_s": 9.851
+    },
+    {
+      "shard": 6,
+      "generated": 50,
+      "skipped": 68,
+      "mean_e2e_s": 9.775
+    },
+    {
+      "shard": 7,
+      "generated": 51,
+      "skipped": 67,
+      "mean_e2e_s": 9.729
+    }
+  ],
+  "vbench": {
+    "run_tag": "vsqa_v7_all_720p_s4_seeds1",
+    "num_videos": 944,
+    "dimensions_evaluated": 16,
+    "raw_scores": {
+      "subject_consistency": 0.9477,
+      "background_consistency": 0.95462,
+      "temporal_flickering": 0.98584,
+      "motion_smoothness": 0.98003,
+      "dynamic_degree": 0.59722,
+      "aesthetic_quality": 0.66955,
+      "imaging_quality": 0.71421,
+      "object_class": 0.8307,
+      "multiple_objects": 0.68293,
+      "human_action": 0.84,
+      "color": 0.84103,
+      "spatial_relationship": 0.76099,
+      "scene": 0.3641,
+      "appearance_style": 0.19303,
+      "temporal_style": 0.24209,
+      "overall_consistency": 0.25503
+    },
+    "normalized_pct": {
+      "subject_consistency": 93.87,
+      "background_consistency": 93.86,
+      "temporal_flickering": 96.18,
+      "motion_smoothness": 94.01,
+      "dynamic_degree": 59.72,
+      "aesthetic_quality": 66.95,
+      "imaging_quality": 71.42,
+      "object_class": 83.07,
+      "multiple_objects": 68.29,
+      "human_action": 84.0,
+      "color": 84.1,
+      "spatial_relationship": 76.1,
+      "scene": 36.41,
+      "appearance_style": 67.51,
+      "temporal_style": 66.51,
+      "overall_consistency": 70.06
+    },
+    "dim_errors": {},
+    "quality_score": 84.02,
+    "semantic_score": 70.67,
+    "total_vbench_score": 81.35
+  }
+}

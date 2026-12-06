@@ -1,0 +1,33 @@
+{
+  "gpu_name": "NVIDIA B200",
+  "compute_capability": "10.0",
+  "sm_count": 148,
+  "total_vram_gb": 178.36,
+  "torch_version": "2.15.0+cu132",
+  "cuda_version": "13.2",
+  "cudnn_version": 92600,
+  "nvidia_smi": "NVIDIA B200, 620.70.06, 183359 MiB, 1000.00 W, 1965 MHz",
+  "nvcc": "Build cuda_12.8.r12.8/compiler.35583870_0",
+  "sm_100a_tcgen05_compile_ok": true,
+  "sm_100a_compile_stderr": "",
+  "packages": {
+    "triton": "3.9.0",
+    "flash_attn": "missing (ModuleNotFoundError)",
+    "cutlass": "missing (ModuleNotFoundError)",
+    "transformer_engine": "missing (ModuleNotFoundError)",
+    "cudnn": "missing (ModuleNotFoundError)"
+  },
+  "wan720p_dense_sdpa_cudnn": {
+    "ms": 90.563,
+    "tflops": 1333.8
+  },
+  "wan720p_dense_sdpa_flash": {
+    "ms": 295.817,
+    "tflops": 408.3
+  },
+  "wan720p_qkv_nvfp4_scaled_mm": {
+    "shape": "76800x5120x15360",
+    "ms": 2.033,
+    "tflops": 5940.3
+  }
+}

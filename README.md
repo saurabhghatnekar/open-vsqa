@@ -1,8 +1,10 @@
-# Open-VSQA (`v0.2.2`)
+# Open-VSQA (`v0.2.3`)
 
-**Universal Blackwell (`sm_120a`) NVFP4 Sparse & Causal Attention Library, Machine-Checked Lean 4 Proofs, Streaming Frozen-Anchor KV-Cache, and Zero-Offload 14B Video Diffusion Engine**
+**Universal Blackwell (`sm_120a` + Datacenter `sm_100a` `tcgen05`) NVFP4 Sparse & Causal Attention Library, Machine-Checked Lean 4 Proofs, Streaming Frozen-Anchor KV-Cache, and Real-Time 14B 720p Video Diffusion Engine**
 
-`open-vsqa` is an Apache-2.0, `pip`-installable CUDA/PTX library and 14B video diffusion engine built natively for NVIDIA Blackwell (`sm_120a` — `RTX 5090` and `RTX PRO 6000`). Using hand-tuned `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` kernels (`0 B` register spills across all `d=128` and `d=64` P64/causal kernels; `8 B` stack on `d=64` non-causal P16; only `1.1%` quantization overhead at 128K) paired with **$O(H_{kv}d)$ Dual-Invariant `Smooth-K` + Register-Fused `Smooth-V`**, exact power-of-2 `UE4M3` probability scaling (`1536 = 6 × 256`), and K-only BOS-skip centering (formally verified in zero-`sorry` Lean 4 in [formal/](formal/)), `Open-VSQA` sweeps **NVIDIA `cuDNN 9.19.0` Blackwell SDPA**, **PyTorch BF16 FA2**, official **SageAttention2++ (INT8/FP8)**, and official **SageAttention3 (FP4)** across **all 9/9 standalone workloads (`d=64` & `d=128`, causal & bidirectional)** under strict 256 MB L2-flushed 3-permutation timing — while eliminating `SageAttention3`'s $\Omega(BHN^2/B_M)$ FP32 $\delta_s$ memory wall (`17.6×` lower workspace VRAM at 128K: `1,456` vs. `25,608 MB`; zero 32 GB OOMs; zero CUTLASS TMA `XID 13` crashes).
+`open-vsqa` is an Apache-2.0, `pip`-installable CUDA/PTX library and 14B video diffusion engine built natively for **both** consumer/workstation Blackwell (`sm_120a` — `RTX 5090` and `RTX PRO 6000`, warp-level `mma.sync.aligned.kind::mxf4nvf4`) **and** datacenter Blackwell (`sm_100a` — `NVIDIA B200`, 2-CTA/SM warp-specialized `tcgen05.mma.kind::mxf4nvf4` + TMEM + 2D TMA). Paired with **$O(H_{kv}d)$ Dual-Invariant `Smooth-K` + Register-Fused `Smooth-V`**, exact `UE4M3` probability headroom scaling, and K-only BOS-skip centering (formally verified in zero-`sorry` Lean 4 in [formal/](formal/)), `Open-VSQA`:
+- **Sweeps `cuDNN 9.19.0`, `BF16 FA2`, `SageAttention2++`, and `SageAttention3`** across all **9/9 standalone `sm_120a` workloads** (`d ∈ {64, 128}`, causal & bidirectional, L2-flushed 3-permutation) with `17.6×` lower 128K workspace VRAM (`1,456` vs. `25,608 MB`) and zero `XID 13` crashes.
+- **Beats JetDiffusion on both RTX 5090 and datacenter Blackwell:** `7.995 s` 720p 3-step E2E on physical 32 GB `RTX 5090` (`1.45×` faster than JetDiffusion `11.64 s`), and **`3.022 s` (`1.59×` real-time, `25.48 FPS`)** on **NVIDIA B200** (`1.36×` faster than JetDiffusion **GB300** `4.11 s`), with **`9.955 ms` (`1,213 TFLOPS`) / `9.247 ms` `N(0,1)` (`1,306 TFLOPS`)** 720p 90% sparse attention (**beating GB300 `9.98 ms` on half the SFUs**) and **`89.70 ms` (`1.35 PFLOPS`)** dense attention (**beating NVIDIA `cuDNN 9.26` dense BF16 `90.56 ms`**).
 
 ## Self-Rendering Live Episode Demo (`JETSTREAM` · 1× Blackwell GPU)
 
@@ -91,34 +93,56 @@ All `v0.2.1` numbers below come verbatim from [docs/rigorous_audit_v02.json](doc
 
 ![20-Cell Qwen2.5-7B NIAH Heatmap & v0.2 Universal Speedups](docs/figures/fig7_niah_heatmap_and_d64.png)
 
-### 3. Zero-Offload 14B Video Diffusion on Physical 32 GB `RTX 5090` & `RTX PRO 6000`
+### 3. Zero-Offload 14B 720p Video Diffusion: Physical `RTX 5090`, `RTX PRO 6000`, and Datacenter `NVIDIA B200` (`sm_100a`)
 
-Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PRO 6000; `878.0 / 855.0 TFLOPS` on RTX 5090), zero-roundtrip `SWIZZLE_32_4_4` epilogues, log-weighted pad-folded cross-attention (`seq_len ≤ 255`), and weight-only `FP8 UMT5-XXL` (`5.30 GB`):
+Combining `Open-VSQA` (`sm_120a` `v7` on RTX 5090 / PRO 6000; native `sm_100a` `tcgen05` `v9` on B200), zero-roundtrip `SWIZZLE_32_4_4` epilogues, log-weighted pad-folded cross-attention (`seq_len ≤ 255`), and weight-only `FP8 UMT5-XXL` (`5.30 GB`):
 
 | Engine (`LightWan2.2-A14B` + `FP8 UMT5` + `TAEHV`) | Physical GPU | Res / Steps | 100% GPU-Resident? | DiT Only | Real E2E | Key Comparison |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | Dense BF16 FA2 | PRO 6000 (96G) | 720p / 3 | Yes | `52.08 s` | `52.48 s` | Baseline (`1.0×`) |
 | Official `SageAttention3` (FP4 Dense) | PRO 6000 (96G) | 720p / 3 | Yes | `30.38 s` | `30.78 s` | `1.71×` |
 | Fair Native Triton BF16 SLA (`90%` sp.) | PRO 6000 (96G) | 720p / 3 | Yes | `15.04 s` | `15.44 s` | `3.40×` |
-| **`Open-VSQA v7` (Zero-Offload)** | **PRO 6000 (96G)** | **720p / 3** | **Yes** | **`7.12 s`** | **`7.52 s`** (`7.31s` PT2.15) | **`4.09×` vs. Sage3 · `2.11×` DiT vs. Triton** |
+| **`Open-VSQA v7` (`sm_120a`, Zero-Offload)** | **PRO 6000 (96G)** | **720p / 3** | **Yes** | **`7.12 s`** | **`7.52 s`** (`7.31s` PT2.15) | **`4.09×` vs. Sage3 · `2.11×` DiT vs. Triton** |
 | Official `SageAttention3` (FP4 Dense) | RTX 5090 (32G) | 720p / 3 | **OOM** | *OOMs even w/ UMT5 evicted (`+6.87 GiB` $\delta_s$)* | — | Fails on 32 GB |
 | Fair Native Triton BF16 SLA (`90%` sp.) | RTX 5090 (32G) | 720p / 3 | No (evict) | `17.41 s` | `17.88 s`* | Required evicting UMT5 |
 | JetDiffusion (Closed SOTA, Table 8) | RTX 5090 (32G) | 720p / 3 | — | — | `11.64 s` | Closed reference |
-| **`Open-VSQA v7` (Zero-Offload)** | **RTX 5090 (32G)** | **720p / 3** | **Yes (`30.01 GB`)** | **`7.49 s`** | **`7.995 s`** | **`1.45×` vs. Jet · `2.32×` DiT vs. Triton** |
-| **`Open-VSQA v7` (Zero-Offload)** | **RTX 5090 (32G)** | **720p / 4** | **Yes (`30.01 GB`)** | **`10.10 s`** | **`10.595 s`** | **Beats Jet 3-step at 4 steps** |
-| **`Open-VSQA v7` (Zero-Offload)** | **RTX 5090 (32G)** | **480p / 4 / 3** | **Yes** | `2.80 / 2.10 s` | **`3.003 / 2.319 s`** | **`1.27×` / `1.64×` real-time (`20–26 fps`)** |
+| **`Open-VSQA v7` (`sm_120a`, Zero-Offload)** | **RTX 5090 (32G)** | **720p / 3** | **Yes (`30.01 GB`)** | **`7.49 s`** | **`7.995 s`** | **`1.45×` vs. Jet · `2.32×` DiT vs. Triton** |
+| **`Open-VSQA v7` (`sm_120a`, Zero-Offload)** | **RTX 5090 (32G)** | **720p / 4** | **Yes (`30.01 GB`)** | **`10.10 s`** | **`10.595 s`** | **Beats Jet 3-step at 4 steps** |
+| **`Open-VSQA v7` (`sm_120a`, Zero-Offload)** | **RTX 5090 (32G)** | **480p / 4 / 3** | **Yes** | `2.80 / 2.10 s` | **`3.003 / 2.319 s`** | **`1.27×` / `1.64×` real-time (`20–26 fps`)** |
+| Fair Native Triton BF16 SLA (`90%` sp.) | NVIDIA B200 (178G) | 720p / 3 | Yes | `6.27 s` | `6.47 s` | Matched B200 sparse baseline |
+| JetDiffusion (Closed SOTA, Table 8) | NVIDIA GB300 | 720p / 3 | — | — | `4.11 s` | Closed reference (`2×` SFU vs. B200) |
+| **`Open-VSQA SM100 v9` (`sm_100a` `tcgen05`)** | **NVIDIA B200 (178G)** | **720p / 3** | **Yes (`51.5 GB`)** | **`2.82 s`** | **`3.022 s`** *(CG: `3.024 s`)* | **`1.36×` vs. Jet GB300 · `1.59×` RT (`25.5 fps`)** |
+| **`Open-VSQA SM100 v9` (`sm_100a` `tcgen05`)** | **NVIDIA B200 (178G)** | **720p / 4** | **Yes (`51.5 GB`)** | **`3.76 s`** | **`3.968 s`** | **4-step beats Jet GB300 3-step (`1.21×` RT)** |
+| **`Open-VSQA SM100 v9` (`sm_100a` `tcgen05`)** | **NVIDIA B200 (178G)** | **480p / 4** | **Yes (`51.5 GB`)** | **`0.94 s`** | **`1.023 s`** | **`3.73×` real-time (`59.6 fps`)** |
+
+#### Datacenter Blackwell (`NVIDIA B200`, `sm_100a`) `tcgen05` Kernel Hill-Climbing (`v1 → v9`)
+
+Every iteration (`v1 → v9`, including reverted negative ablations `v3` and `v5`) is logged verbatim in [docs/b200_sm100_hillclimb_log.json](docs/b200_sm100_hillclimb_log.json) and verified in [docs/b200_sm100_results.json](docs/b200_sm100_results.json). Our final **SM100 v9** kernel (`kernels/vsqa_sm100.cu`: `2-CTA/SM`, `192` threads/CTA, `256` TMEM cols + `tcgen05.relinquish_alloc_permit`, `146` regs, `0 B` spills, `ZERO bar.sync`, 4-stage `smem_P[4]` zero `wait_pv2`, `8.75`-bit exact `UE4M3` headroom lazy rescale, `full_cos = 0.99999`) reaches:
+- **720p 90% Sparse Attention (`H=40, N=76,800, D=128`, L2-flushed):** **`9.955 ms` (`1,213.4 TFLOPS`)** on the exact `v1→v9` worst-case `sf=1.0` harness and **`9.247 ms` (`1,306.4 TFLOPS`)** on realistic `N(0,1)` activation scale — **beating JetDiffusion GB300 (`9.98 ms`) on a B200 with half the SFU throughput** (`2.13×` faster than `v1`'s `21.23 ms`).
+- **720p Dense Attention (`H=40, N=76,800, D=128`):** **`89.700 ms` (`1,346.7 TFLOPS` = `1.35 PFLOPS`)** — **beating NVIDIA `cuDNN 9.26` Dense BF16 SDPA (`90.563 ms` / `1,333.8 TFLOPS`)** on the exact same B200.
+- **Wan2.1-1.3B 480p 90% Sparse Attention (`H=12, N=25,088, D=128`):** **`0.389 ms` (`988.7 TFLOPS`)** — **`2.43×` faster** than JetDiffusion RTX 5090 (`0.944 ms`).
+
+![Open-VSQA SM100 B200 tcgen05 Hill-Climbing Trajectory v1 to v9](docs/figures/fig8_b200_hillclimb.png)
+
+![NVIDIA B200 sm_100a 720p 3-Step Visual Parity vs Triton BF16 SLA](docs/b200_720p_v7_vs_bf16.png)
+
+![Open-VSQA 720p 3-Step 20-Prompt Visual Showcase Grid](docs/open_vsqa_720p_3step_20grid.png)
 
 ![Physical RTX 5090 720p 3-Step Visual Parity](docs/rtx5090_720p_fp8_v7_vs_bf16.png)
 
-### 4. Matched 3-Way Official 16/16 VBench (`2,832` Videos), Double-Blind Human A/B Parity & Multi-Arch DiT Transfer
+### 4. Official 16/16 VBench (`4,720` Videos across 480p & 720p), Double-Blind Human A/B Parity & Multi-Arch DiT Transfer
 
-- **Matched 3-Way Complete 16/16 Official VBench (`LightWan2.2-A14B`, all `944` unique prompts × 3 configs = `2,832` videos, `1` seed/prompt, `0` errors across all 16 dims, identical weights/seeds/decoder):**
+- **Complete 16/16 Official VBench (`LightWan2.2-A14B`, `944` unique prompts × `5` full runs = `4,720` officially scored videos, `1` seed/prompt, `0` errors across all 16 dims, identical weights/seeds/decoder):**
 
-| Config (480p, 4-step, 944 videos each) | Mean E2E | Speedup (RT) | Official Quality (7/7) | Official Semantic (9/9) | **Official Total VBench** | Raw JSON |
+| Config (`LightWan2.2-A14B`, 944 videos each) | Res / Steps | Mean E2E (PRO 6000) | Official Quality (7/7) | Official Semantic (9/9) | **Official Total VBench** | Raw JSON |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| Triton `BF16 SLA` (100% BF16) | `5.51 s` | `1.00×` (`0.69×`) | `84.79%` | `75.29%` | **`82.89%`** | [bf16_sla JSON](docs/vbench_official_bf16_sla_480p_s4_seeds1.json) |
-| **Pure 100% NVFP4 (`v7 P64`)** | **`2.71 s`** | **`2.03×` (`1.40×`)** | **`84.92%`** | **`75.57%`** | **`83.05%`** (`+0.16%`) | [v7 P64 JSON](docs/vbench_official_vsqa_v5_all_480p_s4_seeds1.json) |
-| **`Hybrid S4-L10` (`6.25%` BF16)** | **`2.93 s`** | **`1.88×` (`1.30×`)** | **`84.98%`** | **`75.72%`** | **`83.13%`** (`+0.24%`) | [hybrid_s4_last10 JSON](docs/vbench_official_hybrid_s4_last10_480p_s4_seeds1.json) |
+| Triton `BF16 SLA` (100% BF16) | 480p / 4 | `5.51 s` | `84.79%` | `75.29%` | **`82.89%`** | [bf16_sla 480p JSON](docs/vbench_official_bf16_sla_480p_s4_seeds1.json) |
+| **Pure 100% NVFP4 (`v7 P64`)** | **480p / 4** | **`2.71 s` (`2.03×`)** | **`84.92%`** | **`75.57%`** | **`83.05%`** (`+0.16%`) | [v7 P64 480p JSON](docs/vbench_official_vsqa_v5_all_480p_s4_seeds1.json) |
+| **`Hybrid S4-L10` (`6.25%` BF16)** | **480p / 4** | **`2.93 s` (`1.88×`)** | **`84.98%`** | **`75.72%`** | **`83.13%`** (`+0.24%`) | [hybrid_s4_last10 480p JSON](docs/vbench_official_hybrid_s4_last10_480p_s4_seeds1.json) |
+| **Pure 100% NVFP4 (`v7 P64`, zero QAT)** | **720p / 4** | **`9.79 s`** *(B200: `3.97 s`)* | **`84.02%`** | `70.67%` | **`81.35%`** | [v7 P64 720p s4 JSON](docs/vbench_official_vsqa_v7_all_720p_s4_seeds1.json) |
+| **Pure 100% NVFP4 (`v7 P64`, zero QAT)** | **720p / 3** | **`7.39 s`** *(B200: `3.02 s`)* | **`83.85%`** | `70.41%` | **`81.16%`** | [v7 P64 720p s3 JSON](docs/vbench_official_vsqa_v7_all_720p_s3_seeds1.json) |
+
+  *720p vs. 480p Diagnostic:* At 480p (in-distribution for the off-the-shelf `LightWan2.2` sparse checkpoint), zero-training `Open-VSQA` beats the matched 100% BF16 SLA baseline (`83.05%` / `83.13%` vs. `82.89%`). Running the same 480p-distilled weights zero-shot at 720p (`768×1280`, `sample_shift=5.0`, raw un-rewritten VBench prompts) improves visual sharpness (`imaging_quality`: `69.89% → 71.42%`, `aesthetic_quality`: `66.30% → 66.95%`, `temporal_flickering`: `95.89% → 96.18%`), while semantic/motion dims (`multiple_objects`, `dynamic_degree`, `spatial_relationship`) drop `-1.70%` total relative to 480p (`81.35%` vs. JetDiffusion's QAT-trained 720p `83.78%`).
 - **180-Video Sharpness-Recovery Pareto (`30 prompts × 6 configs`, [docs/track_b_tier2_sharpness_vbench.json](docs/track_b_tier2_sharpness_vbench.json)):** `hybrid_s4_last10` (`6.25%` BF16) cuts Tenengrad damping in half (`0.923 → 0.962`), restores Laplacian to `0.996`, and attains the **highest LAION-Aesthetic V2 (`6.031` vs. `6.010` BF16 SLA)** and **CLIP-B Background (`97.71`)** at `2.944 s` (`1.29× RT`).
 - **Double-Blind Human A/B Pilot (`9` independent external raters, `86` pairwise judgments across `57/60` pairs, median `19.9 s`/pair, excluding author; [docs/human_ab_results.json](docs/human_ab_results.json)):**
   - **Pure 100% NVFP4 (`v7 P64`, CLI tag `vsqa_v5_all`) vs. Full BF16 SLA (`n=42`, `33` non-tie):** `14` win / `9` tie / `19` loss → **`54.8%` win-or-tie** (`[39.9, 68.8]%`), two-sided binomial **`p = 0.4869`** (no statistically significant preference detected; note `n = 33` non-tie votes is underpowered for a formal equivalence claim).
@@ -133,7 +157,7 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 ## Honest Limitations & Tradeoffs
 
 - **Inference-only (no backward pass):** `open_vsqa.attention` is registered via `torch.library.custom_op("open_vsqa::attention")` for `torch.compile(fullgraph=True)` inference without an autograd backward kernel; attempting `.backward()` raises a PyTorch `RuntimeError`.
-- **Architecture & dtype scope:** Kernels emit Blackwell `sm_120a` (`RTX 5090` / `RTX PRO 6000`) warp-level `mma.sync.aligned.kind::mxf4nvf4` PTX and do **not** run on datacenter `sm_100` (`B200`/`GB200`, which requires `tcgen05.mma` / TMEM) or pre-Blackwell GPUs (`sm_80`/`sm_89`/`sm_90`). Supported shapes are `head_dim ∈ {64, 128}` with `bfloat16` or `float16` inputs (FP16 converts through BF16 internally).
+- **Architecture & dtype scope:** `open_vsqa.attention` (universal causal/GQA/KV-cache pip package) emits Blackwell `sm_120a` (`RTX 5090` / `RTX PRO 6000`) warp-level `mma.sync.aligned.kind::mxf4nvf4` PTX (`head_dim ∈ {64, 128}`, BF16/FP16). Datacenter Blackwell `sm_100a` (`NVIDIA B200` / `GB200` / `GB300`) is supported for sparse/dense `d=128` video diffusion attention via our native `tcgen05.mma` + TMEM + 2D TMA kernel ([kernels/vsqa_sm100.cu](kernels/vsqa_sm100.cu)); pre-Blackwell GPUs (`sm_80`/`sm_89`/`sm_90`) are not supported.
 - **4-bit quantization floor vs. 8-bit attention:** On zero-mean Gaussian tensors without DC outliers, 4-bit FP4 incurs a `~17–19%` relative $L_2$ noise floor vs. `~3.4–3.8%` for 8-bit `SageAttention2++`. On real models this surfaces as:
   - `+0.45–0.61` WikiText-2 PPL when running 100% of LLM layers in FP4 vs. BF16/8-bit `Sage2++` (still avoiding `Sage3`'s `28.5–125.9` PPL collapse and `XID 13` 128K crashes).
   - Pixel-level PSNR drift on zero-shot 4-step `FLUX-12B` (`14.1–14.6 dB`) and un-finetuned `CogVideoX-2b` (`19.0–22.0 dB`). For pixel-strict diffusion parity, retain a small fraction of final denoising layers in BF16 (as in `LightWan2.2` `hybrid_s4_last10`: `6.25%` BF16 layers → `83.13%` official 16-dim VBench and human A/B parity).
@@ -145,10 +169,11 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 
 - `open_vsqa/__init__.py`, `open_vsqa/kv_cache.py`, `setup.py`, `pyproject.toml`, `LICENSE` — Apache-2.0 `pip`-installable universal Blackwell NVFP4 attention (`torch.ops.open_vsqa.attention`) & streaming frozen-anchor KV-cache package.
 - `kernels/vsqa_sm120.cu` — Native `sm_120a` NVFP4 sparse & universal causal/GQA/dense kernels (`d ∈ {64, 128}`, `P_SCALE_BOOST = 1536`, K-only BOS-skip, `CUDAGuard` + strict `TORCH_CHECK` across all C++ entrypoints, `open_vsqa_forward_bf16`, and pre-quantized KV-cache ops).
-- `kernels/dit_ops_sm120.cu` — Zero-roundtrip DiT fusions (in-place Residual+AdaLN+NVFP4, stride-8 1-pass Smooth-K/V, pad-folded cross-attention; `CUDAGuard` + current-stream launches).
+- `kernels/vsqa_sm100.cu` — Native datacenter Blackwell `sm_100a` (`NVIDIA B200`) 2-CTA/SM warp-specialized `tcgen05.mma.kind::mxf4nvf4` + TMEM + 2D TMA sparse & dense attention kernel (`v9`: `146` regs, `0 B` spills, `9.955 ms` / `9.247 ms N(0,1)` 720p sp90, `89.70 ms` / `1.35 PFLOPS` dense).
+- `kernels/dit_ops_sm120.cu` — Zero-roundtrip DiT fusions (in-place Residual+AdaLN+NVFP4, stride-8 1-pass Smooth-K/V, pad-folded cross-attention; compiles cleanly for both `sm_120a` and `sm_100a`).
 - `engine/lightwan22_engine.py` — Full 14B zero-offload engine (`FP8 UMT5-XXL`, `hybrid_s4_last10` selective BF16 hook, streaming `TAEHV`).
 - `tests/test_api_and_cpu.py`, `tests/test_universal_nvfp4.py` & `.github/workflows/ci.yml` — 31-test `pytest` suite covering CPU API/meta/KV-cache invariants, Blackwell `sm_120a` accuracy & streaming KV-cache, `torch.compile(fullgraph=True)`, and CUDA/C++ validation & OOB `topk_idx` guards, backed by GitHub Actions CI for CPU tests and Lean 4 builds.
 - `formal/` — Standalone zero-`sorry`, zero-axiom **Lean 4 formal verification** (`UE4M3AndE2M1.lean`, `SmoothKV.lean`, `KVCacheSafety.lean`) proving `UE4M3` monotonicity & `P_SCALE_BOOST = 1536` (`0x78`) exactness, arbitrary-anchor `Smooth-K/V` invariance, and `OpenVSQAKVCache` prefix immutability & exact `32/9 ≈ 3.5556×` compression.
-- `modal_icml_baselines.py`, `modal_icml_llm_eval.py`, `modal_rigorous_audit.py` & `modal_vbench_official.py` — Reproducible `cuDNN 9.19.0` / roofline audit, FULL `lm-eval` + 48-trial `RULER` + Adaptive `Smooth-V` suite, L2-flushed 3-permutation audit (`--pytest-only` for fast Blackwell CI), and matched 3-way official 16-dimension VBench runner.
+- `modal_bench_b200.py`, `modal_showcase_720p.py`, `plot_b200_hillclimb.py`, `modal_icml_baselines.py`, `modal_icml_llm_eval.py`, `modal_rigorous_audit.py` & `modal_vbench_official.py` — Reproducible B200 `sm_100a` benchmark & hill-climbing plotter, 20-prompt 720p showcase generator, `cuDNN` / roofline audit, FULL `lm-eval` + `RULER`, L2-flushed 3-permutation audit, and official 16-dimension VBench runner.
 - `scripts/human_ab_study.py` & `modal_human_ab_app.py` — Double-blind human A/B video preference server & exact binomial analyzer.
-- `docs/*.json`, `docs/figures/`, `docs/jetstream_live_demo.{gif,mp4}` — Complete raw benchmark JSONs, publication figures, and live Blackwell streaming demo recordings.
+- `docs/*.json`, `docs/figures/`, `docs/b200_sm100_hillclimb_log.json`, `docs/open_vsqa_720p_3step_20grid.png`, `docs/jetstream_live_demo.{gif,mp4}` — Complete raw benchmark JSONs, hill-climbing logs, publication figures, and live Blackwell streaming demo recordings.
