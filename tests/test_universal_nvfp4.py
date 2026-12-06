@@ -10,9 +10,9 @@ import open_vsqa
 def _require_blackwell():
     if not torch.cuda.is_available():
         pytest.skip("CUDA required")
-    major, _ = torch.cuda.get_device_capability(0)
-    if major < 12:
-        pytest.skip(f"Blackwell sm_120+ required, found sm_{major}x")
+    major, minor = torch.cuda.get_device_capability(0)
+    if (major, minor) != (12, 0):
+        pytest.skip(f"Blackwell sm_120 required for sm_120a PTX, found sm_{major}{minor}")
 
 
 @pytest.mark.parametrize(
@@ -199,4 +199,27 @@ def test_cuda_validation_guards():
     cpu_topk = torch.zeros((1, 8, 1, 2), dtype=torch.int32)
     with pytest.raises(RuntimeError, match="CUDA"):
         ext.open_vsqa_forward_bf16(q, k, v, cpu_topk, 0.0883883, False, True, True, 16, False)
+
+
+@pytest.mark.parametrize("D,bn128", [(128, False), (64, False), (64, True)])
+def test_oob_topk_and_fully_masked_smooth_v(D, bn128):
+    """Verify out-of-range/negative topk_idx never faults and fully-masked Smooth-V returns 0."""
+    _require_blackwell()
+    torch.manual_seed(11)
+    B, H, N = 1, 4, 256  # num_q128 = 2, num_k64 = 4
+    q = torch.randn((B, H, N, D), dtype=torch.bfloat16, device="cuda")
+    k = torch.randn((B, H, N, D), dtype=torch.bfloat16, device="cuda") + 8.0
+    v = torch.randn((B, H, N, D), dtype=torch.bfloat16, device="cuda") + 6.0
+
+    # Mix valid block 0 with negative sentinel (-1) and far OOB block (999)
+    topk_mixed = torch.tensor([-1, 0, 999], dtype=torch.int32, device="cuda").view(1, 1, 1, 3).expand(B, H, 2, 3).contiguous()
+    topk_valid = torch.tensor([0], dtype=torch.int32, device="cuda").view(1, 1, 1, 1).expand(B, H, 2, 1).contiguous()
+    out_mixed = open_vsqa.attention(q, k, v, topk_idx=topk_mixed, is_causal=False, use_d64_bn128=bn128)
+    out_valid = open_vsqa.attention(q, k, v, topk_idx=topk_valid, is_causal=False, use_d64_bn128=bn128)
+    assert torch.equal(out_mixed, out_valid), "OOB/negative topk_idx entries must contribute exact 0 weight"
+
+    # Fully masked rows (causal + only future block 3 selected for q_blk 0 -> tokens 0..127 have 0 valid keys)
+    topk_future = torch.tensor([3], dtype=torch.int32, device="cuda").view(1, 1, 1, 1).expand(B, H, 2, 1).contiguous()
+    out_masked = open_vsqa.attention(q, k, v, topk_idx=topk_future, is_causal=True, smooth_v=True, use_d64_bn128=bn128)
+    assert torch.all(out_masked[:, :, :128, :] == 0), "Fully-masked rows with Smooth-V must output 0, not V_mean"
 

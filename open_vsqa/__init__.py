@@ -18,8 +18,10 @@ Example:
     out = open_vsqa.attention(q, k, v, is_causal=True)
 """
 
+import hashlib
 import math
 import os
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -29,6 +31,30 @@ __version__ = "0.2.2"
 __all__ = ["attention", "flash_attn_nvfp4", "OpenVSQAKVCache", "load_extension", "__version__"]
 
 _EXT_CACHE = None
+
+
+def _check_sm120_capability(device: torch.device) -> None:
+    """Verify target CUDA device is Blackwell sm_120 (required for -arch=sm_120a PTX)."""
+    if device.type != "cuda":
+        return
+    major, minor = torch.cuda.get_device_capability(device)
+    if (major, minor) != (12, 0):
+        raise RuntimeError(
+            f"open_vsqa sm_120a kernels require a Blackwell sm_120 GPU "
+            f"(e.g., RTX 5090 / RTX PRO 6000), got sm_{major}{minor} on {device}"
+        )
+
+
+def _find_kernel_source() -> Optional[Path]:
+    pkg_dir = Path(__file__).resolve().parent
+    candidates = [
+        pkg_dir / "_kernels" / "vsqa_sm120.cu",
+        pkg_dir.parent / "kernels" / "vsqa_sm120.cu",
+    ]
+    for path in candidates:
+        if path.exists():
+            return path
+    return None
 
 
 def load_extension(build_dir: Optional[str] = None, verbose: bool = False):
@@ -45,30 +71,55 @@ def load_extension(build_dir: Optional[str] = None, verbose: bool = False):
     except ImportError:
         pass
 
-    # 2. Fallback: JIT compile from repository source
+    # 2. Fallback: multi-process-safe JIT compile from packaged/repo CUDA source
     from torch.utils.cpp_extension import load
 
-    repo_root = Path(__file__).resolve().parent.parent
-    src_cu = repo_root / "kernels" / "vsqa_sm120.cu"
-    if not src_cu.exists():
+    src_cu = _find_kernel_source()
+    if src_cu is None:
         raise FileNotFoundError(
-            f"Neither prebuilt open_vsqa._C nor source {src_cu} was found. "
+            "Neither prebuilt open_vsqa._C nor source kernels/vsqa_sm120.cu was found. "
             "Install on Blackwell via `pip install --no-build-isolation -e .`."
         )
-    cache_root = Path(build_dir or os.environ.get("OPEN_VSQA_CACHE_DIR", Path.home() / ".cache" / "open_vsqa"))
+    src_text = src_cu.read_text()
+    key_input = f"{src_text}|{torch.__version__}|{torch.version.cuda or 'nocuda'}".encode("utf-8")
+    cache_key = hashlib.sha256(key_input).hexdigest()[:12]
+
+    cache_base = Path(build_dir or os.environ.get("OPEN_VSQA_CACHE_DIR", Path.home() / ".cache" / "open_vsqa"))
+    cache_root = cache_base / f"sm120_{cache_key}"
     cache_root.mkdir(parents=True, exist_ok=True)
     cu_dst = cache_root / "open_vsqa_ext.cu"
-    src_text = src_cu.read_text()
-    if not cu_dst.exists() or cu_dst.read_text() != src_text:
-        cu_dst.write_text(src_text)
 
-    _EXT_CACHE = load(
-        name="open_vsqa_ext",
-        sources=[str(cu_dst)],
-        extra_cuda_cflags=["-O3", "-arch=sm_120a", "--use_fast_math"],
-        build_directory=str(cache_root),
-        verbose=verbose,
-    )
+    lock_path = cache_root / ".build.lock"
+    lock_fh = open(lock_path, "w")
+    try:
+        try:
+            import fcntl
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        except ImportError:
+            pass
+
+        if not cu_dst.exists() or cu_dst.read_text() != src_text:
+            fd, tmp_name = tempfile.mkstemp(dir=str(cache_root), prefix=".vsqa_", suffix=".cu")
+            try:
+                with os.fdopen(fd, "w") as tmp_fh:
+                    tmp_fh.write(src_text)
+                os.replace(tmp_name, cu_dst)
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
+
+        _EXT_CACHE = load(
+            name=f"open_vsqa_ext_{cache_key}",
+            sources=[str(cu_dst)],
+            extra_cuda_cflags=["-O3", "-arch=sm_120a", "--use_fast_math"],
+            build_directory=str(cache_root),
+            verbose=verbose,
+        )
+    finally:
+        lock_fh.close()
     return _EXT_CACHE
 
 
@@ -188,6 +239,8 @@ def _run_attention(
         is_causal=is_causal,
         allow_meta=False,
     )
+    if ext is None:
+        _check_sm120_capability(q.device)
     D = q.size(-1)
     orig_dtype = q.dtype
     if orig_dtype == torch.float16:
@@ -287,11 +340,14 @@ def attention(
 
     Args:
         q: [B, H_q, N_q, D] CUDA tensor (BF16 or FP16; D in {64, 128}).
+            Note: FP16 inputs are converted to BF16 internally before quantization
+            and cast back to FP16 on output.
         k: [B, H_kv, N_k, D] CUDA tensor (H_q % H_kv == 0).
         v: [B, H_kv, N_k, D] CUDA tensor.
         is_causal: Enable causal masking with reverse-CTA load balancing & chunked prefill.
         topk_idx: Optional [B, H_q, ceil(N_q/128), K_sel] (or 3D [B*H_q, ceil(N_q/128), K_sel])
-            int32 block-sparse indices (None => dense).
+            int32/int64 block-sparse indices (None => dense). Out-of-range or negative
+            entries (e.g., -1 padding sentinels) are safely masked to zero weight on-device.
         smooth_k: Enable O(H_kv * D) softmax-invariant Smooth-K centering.
         smooth_v: Enable O(H_kv * D) register-fused Smooth-V centering.
         p_scale_mode: 16 (Per-16 UE4M3 P scales, fidelity default) or 64 (Per-64, max throughput).

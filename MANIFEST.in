@@ -1,0 +1,7 @@
+include LICENSE
+include README.md
+include pyproject.toml
+include setup.py
+recursive-include kernels *.cu
+recursive-include tests *.py
+recursive-include formal *.lean *.toml *.json *.md lean-toolchain

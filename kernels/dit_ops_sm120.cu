@@ -22,6 +22,7 @@
 
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
@@ -1510,11 +1511,13 @@ static inline torch::Tensor alloc_sf(const torch::TensorOptions& opts, int M, in
 
 torch::Tensor swizzle_scales_32_4_4(torch::Tensor scales_2d) {
     TORCH_CHECK(scales_2d.is_cuda() && scales_2d.is_contiguous() && scales_2d.dim() == 2);
+    const c10::cuda::CUDAGuard device_guard(scales_2d.device());
     int M = scales_2d.size(0), K_sf = scales_2d.size(1);
     int M_pad = ceil_div(M, 128) * 128, K_sf_pad = ceil_div(K_sf, 4) * 4;
     auto out = torch::empty({M_pad, K_sf_pad}, scales_2d.options());
     int total = M_pad * K_sf_pad;
-    swizzle_scales_32_4_4_kernel<<<ceil_div(total, 256), 256>>>(
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    swizzle_scales_32_4_4_kernel<<<ceil_div(total, 256), 256, 0, stream>>>(
         reinterpret_cast<const uint8_t*>(scales_2d.data_ptr()),
         reinterpret_cast<uint8_t*>(out.data_ptr()),
         M, K_sf, M_pad, K_sf_pad
@@ -1531,6 +1534,7 @@ std::vector<torch::Tensor> quant_bf16_to_nvfp4_swizzled(
     bool apply_gelu
 ) {
     TORCH_CHECK(x.is_cuda() && x.is_contiguous() && x.dtype() == torch::kBFloat16 && x.dim() == 2);
+    const c10::cuda::CUDAGuard device_guard(x.device());
     int M = x.size(0), K = x.size(1), K_sf = K / 16;
     int M_pad = ceil_div(M, 128) * 128, K_sf_pad = ceil_div(K_sf, 4) * 4;
     auto x_fp4 = torch::empty({M, K / 2}, x.options().dtype(torch::kUInt8));
@@ -1560,7 +1564,11 @@ std::vector<torch::Tensor> fused_adaln_quant_nvfp4(
     torch::Tensor x, torch::Tensor shift, torch::Tensor scale,
     double eps, double input_global_scale, bool is_adaln
 ) {
+    TORCH_CHECK(x.is_cuda() && shift.is_cuda() && scale.is_cuda(), "x, shift, scale must be CUDA tensors");
+    TORCH_CHECK(x.is_contiguous() && x.dtype() == torch::kBFloat16 && x.dim() == 2, "x must be contiguous 2D BF16");
+    const c10::cuda::CUDAGuard device_guard(x.device());
     int M = x.size(0), K = x.size(1), K_sf = K / 16;
+    TORCH_CHECK((K % 16) == 0 && K_sf <= 512, "K must be divisible by 16 with K <= 8192");
     int M_pad = ceil_div(M, 128) * 128, K_sf_pad = ceil_div(K_sf, 4) * 4;
     auto x_fp4 = torch::empty({M, K / 2}, x.options().dtype(torch::kUInt8));
     auto x_sf  = alloc_sf(x.options(), M, K_sf, M_pad, K_sf_pad);
@@ -1585,6 +1593,10 @@ void fused_alpha_bias_gate_residual(
     torch::Tensor x, torch::Tensor y, torch::Tensor bias,
     c10::optional<torch::Tensor> gate_opt, double alpha
 ) {
+    TORCH_CHECK(x.is_cuda() && y.is_cuda() && bias.is_cuda(), "x, y, bias must be CUDA tensors");
+    TORCH_CHECK(x.is_contiguous() && y.is_contiguous() && x.dim() == 2 && x.sizes() == y.sizes(),
+                "x and y must be contiguous matching 2D BF16 tensors");
+    const c10::cuda::CUDAGuard device_guard(x.device());
     int M = x.size(0), K = x.size(1);
     int total_vec = M * (K / 8);
     const __nv_bfloat16* gate_ptr = gate_opt.has_value()
@@ -1604,6 +1616,10 @@ torch::Tensor fused_alpha_bias_rmsnorm_bf16(
     torch::Tensor x_raw, torch::Tensor bias, torch::Tensor norm_w,
     double alpha, double eps
 ) {
+    TORCH_CHECK(x_raw.is_cuda() && bias.is_cuda() && norm_w.is_cuda(), "x_raw, bias, norm_w must be CUDA tensors");
+    TORCH_CHECK(x_raw.is_contiguous() && x_raw.dim() == 2 && x_raw.size(1) == 5120,
+                "x_raw must be contiguous BF16 [N, 5120]");
+    const c10::cuda::CUDAGuard device_guard(x_raw.device());
     int N = x_raw.size(0);
     auto out = torch::empty_like(x_raw);
     auto stream = at::cuda::getCurrentCUDAStream().stream();
@@ -1627,6 +1643,9 @@ std::vector<torch::Tensor> fused_rmsnorm_rope_pool_quant_qk_pair(
     int num_cubes, int cube_size,
     double alpha_q, double alpha_k, double eps
 ) {
+    TORCH_CHECK(qkv_raw.is_cuda() && qkv_raw.is_contiguous() && qkv_raw.dim() == 2,
+                "qkv_raw must be contiguous 2D CUDA BF16");
+    const c10::cuda::CUDAGuard device_guard(qkv_raw.device());
     int row_stride = qkv_raw.size(1);
     int chunks_per_cube = cube_size / 64;
     auto u8_opts = qkv_raw.options().dtype(torch::kUInt8);
@@ -1638,7 +1657,8 @@ std::vector<torch::Tensor> fused_rmsnorm_rope_pool_quant_qk_pair(
     auto k_pool = torch::zeros({40, num_cubes, 128}, qkv_raw.options().dtype(torch::kFloat32));
 
     dim3 grid(num_cubes * chunks_per_cube, 2);
-    fused_rmsnorm_rope_pool_quant_qk_pair_kernel<<<grid, 320>>>(
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    fused_rmsnorm_rope_pool_quant_qk_pair_kernel<<<grid, 320, 0, stream>>>(
         reinterpret_cast<const __nv_bfloat16*>(qkv_raw.data_ptr<at::BFloat16>()),
         row_stride, q_col_offset, k_col_offset,
         reinterpret_cast<const __nv_bfloat16*>(q_bias.data_ptr<at::BFloat16>()),
@@ -1660,6 +1680,9 @@ std::vector<torch::Tensor> fused_alpha_bias_v_quant_transpose(
     torch::Tensor v_raw, int col_offset, torch::Tensor bias,
     int num_cubes, int cube_size, double alpha
 ) {
+    TORCH_CHECK(v_raw.is_cuda() && v_raw.is_contiguous() && v_raw.dim() == 2,
+                "v_raw must be contiguous 2D CUDA BF16");
+    const c10::cuda::CUDAGuard device_guard(v_raw.device());
     int row_stride = v_raw.size(1);
     int chunks_per_cube = cube_size / 64;
     auto u8_opts = v_raw.options().dtype(torch::kUInt8);
@@ -1667,7 +1690,8 @@ std::vector<torch::Tensor> fused_alpha_bias_v_quant_transpose(
     auto v_sf  = torch::empty({40, num_cubes, chunks_per_cube, 128, 4},  u8_opts);
 
     dim3 grid(num_cubes * chunks_per_cube, 40);
-    fused_alpha_bias_v_quant_transpose_kernel<<<grid, 128>>>(
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    fused_alpha_bias_v_quant_transpose_kernel<<<grid, 128, 0, stream>>>(
         reinterpret_cast<const __nv_bfloat16*>(v_raw.data_ptr<at::BFloat16>()),
         row_stride, col_offset,
         reinterpret_cast<const __nv_bfloat16*>(bias.data_ptr<at::BFloat16>()),
@@ -1682,13 +1706,17 @@ std::vector<torch::Tensor> fused_alpha_bias_v_quant_transpose(
 std::vector<torch::Tensor> fused_head_transpose_quant_nvfp4(
     torch::Tensor o_heads, double input_global_scale
 ) {
+    TORCH_CHECK(o_heads.is_cuda() && o_heads.is_contiguous() && o_heads.dim() == 4 && o_heads.size(0) == 40 && o_heads.size(3) == 128,
+                "o_heads must be contiguous CUDA BF16 [40, num_q, blk_q, 128]");
+    const c10::cuda::CUDAGuard device_guard(o_heads.device());
     int N = o_heads.size(1) * o_heads.size(2);
     int M_pad = ceil_div(N, 128) * 128;
     int K_sf_pad = 320;
     auto o_fp4 = torch::empty({N, 2560}, o_heads.options().dtype(torch::kUInt8));
     auto o_sf  = alloc_sf(o_heads.options(), N, 320, M_pad, K_sf_pad);
 
-    fused_head_transpose_quant_nvfp4_kernel<<<N, 320>>>(
+    auto stream = at::cuda::getCurrentCUDAStream().stream();
+    fused_head_transpose_quant_nvfp4_kernel<<<N, 320, 0, stream>>>(
         reinterpret_cast<const __nv_bfloat16*>(o_heads.data_ptr<at::BFloat16>()),
         o_fp4.data_ptr<uint8_t>(),
         reinterpret_cast<uint8_t*>(o_sf.data_ptr()),
@@ -1704,6 +1732,10 @@ std::vector<torch::Tensor> fused_q_rmsnorm_rope_pool128_quant(
     torch::Tensor rope_cos, torch::Tensor rope_sin,
     double alpha_q, double eps
 ) {
+    TORCH_CHECK(qkv_raw.is_cuda() && qkv_raw.is_contiguous() && qkv_raw.dim() == 2,
+                "qkv_raw must be contiguous 2D CUDA BF16");
+    TORCH_CHECK((qkv_raw.size(0) % 128) == 0, "N must be divisible by 128");
+    const c10::cuda::CUDAGuard device_guard(qkv_raw.device());
     int N = qkv_raw.size(0), row_stride = qkv_raw.size(1);
     int num_q128 = N / 128;
     auto u8_opts = qkv_raw.options().dtype(torch::kUInt8);
@@ -1733,6 +1765,10 @@ std::vector<torch::Tensor> fused_k_rmsnorm_rope_chunk64_smooth_quant(
     torch::Tensor rope_cos, torch::Tensor rope_sin,
     double alpha_k, double eps
 ) {
+    TORCH_CHECK(qkv_raw.is_cuda() && qkv_raw.is_contiguous() && qkv_raw.dim() == 2,
+                "qkv_raw must be contiguous 2D CUDA BF16");
+    TORCH_CHECK((qkv_raw.size(0) % 64) == 0, "N must be divisible by 64");
+    const c10::cuda::CUDAGuard device_guard(qkv_raw.device());
     int N = qkv_raw.size(0), row_stride = qkv_raw.size(1);
     int num_k64 = N / 64;
     auto bf_opts = qkv_raw.options().dtype(torch::kBFloat16);
@@ -1794,6 +1830,10 @@ std::vector<torch::Tensor> fused_k_rmsnorm_rope_chunk64_smooth_quant(
 std::vector<torch::Tensor> fused_v_smooth_quant_transpose_64(
     torch::Tensor qkv_raw, int col_offset, torch::Tensor bias, double alpha
 ) {
+    TORCH_CHECK(qkv_raw.is_cuda() && qkv_raw.is_contiguous() && qkv_raw.dim() == 2,
+                "qkv_raw must be contiguous 2D CUDA BF16");
+    TORCH_CHECK((qkv_raw.size(0) % 64) == 0, "N must be divisible by 64");
+    const c10::cuda::CUDAGuard device_guard(qkv_raw.device());
     int N = qkv_raw.size(0), row_stride = qkv_raw.size(1);
     int num_k64 = N / 64;
     auto bf_opts = qkv_raw.options().dtype(torch::kBFloat16);
@@ -1980,6 +2020,11 @@ std::vector<torch::Tensor> fused_residual_adaln_quant_nvfp4(
     torch::Tensor next_shift, torch::Tensor next_scale,
     double eps, double next_igs, bool next_is_adaln
 ) {
+    TORCH_CHECK(x.is_cuda() && y_raw.is_cuda() && x.is_contiguous() && y_raw.is_contiguous(),
+                "x and y_raw must be contiguous CUDA BF16 tensors");
+    TORCH_CHECK(x.dim() == 2 && x.size(1) == 5120 && y_raw.sizes() == x.sizes(),
+                "x and y_raw must be [M, 5120]");
+    const c10::cuda::CUDAGuard device_guard(x.device());
     int M = x.size(0);
     int M_pad = ceil_div(M, 128) * 128;
     int K_sf_pad = 320;
@@ -2340,6 +2385,9 @@ std::vector<torch::Tensor> fused_cross_attn_padfold_quant_nvfp4(
     double sm_scale,
     double input_global_scale
 ) {
+    TORCH_CHECK(q.is_cuda() && k_txt.is_cuda() && v_txt_t.is_cuda(), "q, k_txt, v_txt_t must be CUDA tensors");
+    TORCH_CHECK(q.is_contiguous() && q.dim() == 2 && q.size(1) == 5120, "q must be contiguous BF16 [N, 5120]");
+    const c10::cuda::CUDAGuard device_guard(q.device());
     int N = q.size(0);
     int L_pad = k_txt.size(1);
     TORCH_CHECK((N % 128) == 0 && (L_pad % 64) == 0);
@@ -2374,6 +2422,10 @@ std::vector<torch::Tensor> fused_cross_attn_padfold_quant_nvfp4_dev(
     double sm_scale,
     double input_global_scale
 ) {
+    TORCH_CHECK(q.is_cuda() && k_txt.is_cuda() && v_txt_t.is_cuda() && pad_meta_i32.is_cuda() && pad_log_f32.is_cuda(),
+                "All inputs must be CUDA tensors");
+    TORCH_CHECK(q.is_contiguous() && q.dim() == 2 && q.size(1) == 5120, "q must be contiguous BF16 [N, 5120]");
+    const c10::cuda::CUDAGuard device_guard(q.device());
     int N = q.size(0);
     int L_pad = k_txt.size(1);
     TORCH_CHECK((N % 128) == 0 && (L_pad % 64) == 0);
@@ -2412,6 +2464,12 @@ std::vector<torch::Tensor> fused_cross_attn_rmsnorm_padfold_quant_nvfp4_dev(
     double sm_scale,
     double input_global_scale
 ) {
+    TORCH_CHECK(cq_raw.is_cuda() && q_bias.is_cuda() && q_norm_w.is_cuda() &&
+                k_txt.is_cuda() && v_txt_t.is_cuda() && pad_meta_i32.is_cuda() && pad_log_f32.is_cuda(),
+                "All inputs must be CUDA tensors");
+    TORCH_CHECK(cq_raw.is_contiguous() && cq_raw.dim() == 2 && cq_raw.size(1) == 5120,
+                "cq_raw must be contiguous BF16 [N, 5120]");
+    const c10::cuda::CUDAGuard device_guard(cq_raw.device());
     int N = cq_raw.size(0);
     int L_pad = k_txt.size(1);
     TORCH_CHECK((N % 128) == 0 && (L_pad % 64) == 0);

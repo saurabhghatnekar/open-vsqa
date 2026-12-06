@@ -105,7 +105,7 @@ def run_rigorous_audit():
     for dst, src in [("/usr/local/bin/clang++", "/usr/bin/g++"), ("/usr/local/bin/clang", "/usr/bin/gcc")]:
         if not os.path.exists(dst) and os.path.exists(src):
             os.symlink(src, dst)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "wheel"], check=True)
 
     # 1. AOT install + upgraded pytest (with AC-only assertions)
     print("\n=== 1. AOT Install & Upgraded AC-Checked PyTest ===", flush=True)
@@ -676,7 +676,7 @@ def run_pytest_ci():
     os.chdir("/app")
     props = torch.cuda.get_device_properties(0)
     print(f"GPU: {props.name} ({props.multi_processor_count} SMs, sm_{props.major}{props.minor}), PyTorch {torch.__version__}", flush=True)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "wheel"], check=True)
     env = os.environ.copy()
     env["CC"] = "gcc"
     env["CXX"] = "g++"

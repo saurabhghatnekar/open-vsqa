@@ -25,22 +25,36 @@ def open_vsqa_attention(
     sm_scale: Optional[float] = None,
     use_d64_bn128: bool = False,
 ) -> torch.Tensor:
-    assert q.ndim == 4 and k.ndim == 4 and v.ndim == 4, "Expected [B, H, N, D] tensors"
+    if q.ndim != 4 or k.ndim != 4 or v.ndim != 4:
+        raise ValueError(
+            f"Expected 4D [B, H, N, D] tensors, got q={tuple(q.shape)}, k={tuple(k.shape)}, v={tuple(v.shape)}"
+        )
     D = q.size(-1)
-    assert D in (64, 128), f"Unsupported head_dim={D}; supported: {{64, 128}}"
+    if D not in (64, 128):
+        raise ValueError(f"Unsupported head_dim={D}; supported: {{64, 128}}")
+
+    if hasattr(vsqa_mod, "open_vsqa_forward_bf16"):
+        import open_vsqa
+
+        return open_vsqa.attention(
+            q,
+            k,
+            v,
+            is_causal=is_causal,
+            topk_idx=topk_idx,
+            smooth_k=smooth_k,
+            smooth_v=smooth_v,
+            p_scale_mode=p_scale_mode,
+            sm_scale=sm_scale,
+            use_d64_bn128=use_d64_bn128,
+            ext=vsqa_mod,
+        )
 
     orig_dtype = q.dtype
     q_bf = q.to(torch.bfloat16) if orig_dtype != torch.bfloat16 else q
     k_bf = k.to(torch.bfloat16) if orig_dtype != torch.bfloat16 else k
     v_bf = v.to(torch.bfloat16) if orig_dtype != torch.bfloat16 else v
     scale = (1.0 / math.sqrt(D)) if sm_scale is None else float(sm_scale)
-
-    if hasattr(vsqa_mod, "open_vsqa_forward_bf16"):
-        out = vsqa_mod.open_vsqa_forward_bf16(
-            q_bf, k_bf, v_bf, topk_idx, scale, bool(is_causal),
-            bool(smooth_k), bool(smooth_v), int(p_scale_mode), bool(use_d64_bn128),
-        )
-        return out.to(orig_dtype) if orig_dtype != torch.bfloat16 else out
 
     # Legacy fallback path
     B, H_q, N_q, _ = q_bf.shape

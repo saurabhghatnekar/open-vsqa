@@ -52,6 +52,13 @@ image = (
 )
 
 
+web_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("fastapi[standard]")
+    .add_local_file(ROOT / "web" / "index.html", "/app/web/index.html")
+)
+
+
 @app.cls(
     image=image,
     gpu="RTX-PRO-6000",
@@ -60,25 +67,30 @@ image = (
     timeout=600,
     volumes={"/cache": vol},
 )
-@modal.concurrent(max_inputs=32)
+@modal.concurrent(max_inputs=8)
 class JetStreamServer:
     @modal.enter()
     def startup(self):
+        import concurrent.futures
         import os
         import sys
         import time
         from torch.utils.cpp_extension import load
 
         sys.path.insert(0, "/app")
+        os.environ.setdefault("MAX_JOBS", "8")
         build_root = "/cache/compiled_sm120_exp720"
         os.makedirs(build_root, exist_ok=True)
+        did_compile = False
 
         def load_ext(name: str, src_path: str):
+            nonlocal did_compile
             bdir = os.path.join(build_root, name)
             os.makedirs(bdir, exist_ok=True)
             cu_dst = os.path.join(bdir, f"{name}.cu")
             src = open(src_path).read()
             if not os.path.exists(cu_dst) or open(cu_dst).read() != src:
+                did_compile = True
                 with open(cu_dst, "w") as f:
                     f.write(src)
             return load(
@@ -90,8 +102,16 @@ class JetStreamServer:
             )
 
         t0 = time.perf_counter()
-        vsqa_mod = load_ext("open_vsqa_exp720", "/app/kernels/vsqa_sm120.cu")
-        dit_ops_mod = load_ext("dit_ops_exp720", "/app/kernels/dit_ops_sm120.cu")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_vsqa = pool.submit(load_ext, "open_vsqa_exp720", "/app/kernels/vsqa_sm120.cu")
+            f_dit = pool.submit(load_ext, "dit_ops_exp720", "/app/kernels/dit_ops_sm120.cu")
+            vsqa_mod = f_vsqa.result()
+            dit_ops_mod = f_dit.result()
+        if did_compile:
+            try:
+                vol.commit()
+            except Exception:
+                pass
 
         import threading
         import torch
@@ -110,92 +130,143 @@ class JetStreamServer:
         self.startup_s = round(time.perf_counter() - t0, 2)
         print(f"JetStreamServer ready in {self.startup_s}s! Warmup: {self.warmup_metrics}")
 
-    @modal.asgi_app()
-    def web_app(self):
-        import json
+    @modal.method()
+    def health(self) -> dict:
+        return {
+            "status": "ready",
+            "gpu": self.gpu_name,
+            "startup_s": self.startup_s,
+            "turbo_loaded": self.turbo_engine.loaded,
+            "warmup_480p_3step_s": self.warmup_metrics.get("e2e_s"),
+            "warmup_realtime_factor": self.warmup_metrics.get("realtime_factor"),
+        }
+
+    @modal.method()
+    def prepare_turbo(self) -> dict:
+        with self.gpu_lock:
+            self.turbo_engine.ensure_loaded()
+        return {"status": "ready", "turbo_loaded": True}
+
+    @modal.method()
+    def render_scene(
+        self,
+        prompt: str,
+        resolution: str = "480p",
+        num_steps: int = 4,
+        sparsity: float = 0.90,
+        seed: int = 42,
+        use_dense_attn: bool = False,
+        attn_mode: str | None = None,
+        hybrid_sharpness: bool = False,
+    ) -> tuple[bytes, dict]:
         import subprocess
-        from fastapi import FastAPI
-        from fastapi.responses import HTMLResponse, Response
-        from pydantic import BaseModel
+        import time as _time
 
-        api = FastAPI(title="JETSTREAM — A Stream That Renders Itself")
-        html_content = open("/app/web/index.html").read()
+        with self.gpu_lock:
+            if attn_mode == "turbodiffusion":
+                frames, metrics = self.turbo_engine.generate(
+                    prompt=prompt,
+                    resolution=resolution,
+                    num_steps=num_steps,
+                    sparsity=sparsity,
+                    seed=seed,
+                )
+            else:
+                step_overrides = (
+                    {3: ("vsqa", 30)}
+                    if (hybrid_sharpness and num_steps == 4 and (attn_mode in (None, "vsqa")) and not use_dense_attn)
+                    else None
+                )
+                frames, metrics = self.engine.generate(
+                    prompt=prompt,
+                    resolution=resolution,
+                    num_steps=num_steps,
+                    sparsity=sparsity,
+                    seed=seed,
+                    use_dense_attn=use_dense_attn,
+                    attn_mode=attn_mode,
+                    step_attn_overrides=step_overrides,
+                )
+        # Ultra-fast in-memory H.264 fragmented MP4 encoding via ffmpeg pipe (~0.08s!)
+        t_enc0 = _time.perf_counter()
+        h, w = frames.shape[1], frames.shape[2]
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "rawvideo", "-vcodec", "rawvideo",
+            "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", "16",
+            "-i", "pipe:0",
+            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+            "-crf", "21", "-pix_fmt", "yuv420p",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "-f", "mp4", "pipe:1",
+        ]
+        proc = subprocess.run(cmd, input=frames.tobytes(), capture_output=True, check=True)
+        metrics["encode_s"] = round(_time.perf_counter() - t_enc0, 3)
+        return proc.stdout, metrics
 
-        class RenderRequest(BaseModel):
-            prompt: str
-            resolution: str = "480p"
-            num_steps: int = 4
-            sparsity: float = 0.90
-            seed: int = 42
-            use_dense_attn: bool = False
-            attn_mode: str | None = None
 
-        @api.get("/", response_class=HTMLResponse)
-        async def index():
-            return HTMLResponse(content=html_content)
+@app.function(
+    image=web_image,
+    scaledown_window=300,
+    timeout=600,
+)
+@modal.concurrent(max_inputs=64)
+@modal.asgi_app()
+def web_app():
+    import json
+    from fastapi import FastAPI
+    from fastapi.responses import HTMLResponse, Response
+    from pydantic import BaseModel
 
-        @api.get("/favicon.ico")
-        async def favicon():
-            return Response(status_code=204)
+    api = FastAPI(title="JETSTREAM — A Stream That Renders Itself")
+    html_content = open("/app/web/index.html").read()
+    gpu_worker = JetStreamServer()
 
-        @api.get("/api/health")
-        async def health():
-            return {
-                "status": "ready",
-                "gpu": self.gpu_name,
-                "startup_s": self.startup_s,
-                "turbo_loaded": self.turbo_engine.loaded,
-                "warmup_480p_3step_s": self.warmup_metrics.get("e2e_s"),
-                "warmup_realtime_factor": self.warmup_metrics.get("realtime_factor"),
-            }
+    class RenderRequest(BaseModel):
+        prompt: str
+        resolution: str = "480p"
+        num_steps: int = 4
+        sparsity: float = 0.90
+        seed: int = 42
+        use_dense_attn: bool = False
+        attn_mode: str | None = None
+        hybrid_sharpness: bool = False
 
-        @api.post("/api/prepare_turbo")
-        def prepare_turbo():
-            with self.gpu_lock:
-                self.turbo_engine.ensure_loaded()
-            return {"status": "ready", "turbo_loaded": True}
+    @api.get("/", response_class=HTMLResponse)
+    async def index():
+        return HTMLResponse(content=html_content)
 
-        @api.post("/api/render_scene")
-        def render_scene(req: RenderRequest):
-            with self.gpu_lock:
-                if req.attn_mode == "turbodiffusion":
-                    frames, metrics = self.turbo_engine.generate(
-                        prompt=req.prompt,
-                        resolution=req.resolution,
-                        num_steps=req.num_steps,
-                        sparsity=req.sparsity,
-                        seed=req.seed,
-                    )
-                else:
-                    frames, metrics = self.engine.generate(
-                        prompt=req.prompt,
-                        resolution=req.resolution,
-                        num_steps=req.num_steps,
-                        sparsity=req.sparsity,
-                        seed=req.seed,
-                        use_dense_attn=req.use_dense_attn,
-                        attn_mode=req.attn_mode,
-                    )
-            # Ultra-fast in-memory H.264 fragmented MP4 encoding via ffmpeg pipe (~0.08s!)
-            h, w = frames.shape[1], frames.shape[2]
-            cmd = [
-                "ffmpeg", "-y", "-loglevel", "error",
-                "-f", "rawvideo", "-vcodec", "rawvideo",
-                "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", "16",
-                "-i", "pipe:0",
-                "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "17", "-pix_fmt", "yuv420p",
-                "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-                "-f", "mp4", "pipe:1",
-            ]
-            proc = subprocess.run(cmd, input=frames.tobytes(), capture_output=True, check=True)
-            return Response(
-                content=proc.stdout,
-                media_type="video/mp4",
-                headers={
-                    "X-Stream-Metrics": json.dumps(metrics),
-                    "Access-Control-Expose-Headers": "X-Stream-Metrics",
-                },
-            )
+    @api.get("/favicon.ico")
+    async def favicon():
+        return Response(status_code=204)
 
-        return api
+    @api.get("/api/health")
+    async def health():
+        return await gpu_worker.health.remote.aio()
+
+    @api.post("/api/prepare_turbo")
+    async def prepare_turbo():
+        return await gpu_worker.prepare_turbo.remote.aio()
+
+    @api.post("/api/render_scene")
+    async def render_scene(req: RenderRequest):
+        mp4_bytes, metrics = await gpu_worker.render_scene.remote.aio(
+            prompt=req.prompt,
+            resolution=req.resolution,
+            num_steps=req.num_steps,
+            sparsity=req.sparsity,
+            seed=req.seed,
+            use_dense_attn=req.use_dense_attn,
+            attn_mode=req.attn_mode,
+            hybrid_sharpness=req.hybrid_sharpness,
+        )
+        return Response(
+            content=mp4_bytes,
+            media_type="video/mp4",
+            headers={
+                "X-Stream-Metrics": json.dumps(metrics),
+                "Access-Control-Expose-Headers": "X-Stream-Metrics",
+            },
+        )
+
+    return api

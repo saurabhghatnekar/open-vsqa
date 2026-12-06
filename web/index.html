@@ -6,89 +6,167 @@
   <title>JETSTREAM · A Stream That Renders Itself</title>
   <style>
     :root {
-      --bg: #08090d;
-      --panel: rgba(16, 19, 28, 0.86);
+      --bg: #06070b;
+      --surface: #0e111a;
+      --panel: rgba(15, 18, 28, 0.90);
       --border: rgba(255, 255, 255, 0.09);
+      --border-hi: rgba(255, 255, 255, 0.18);
+      --crimson: #e50914;
+      --crimson-glow: rgba(229, 9, 20, 0.35);
       --accent: #00e5ff;
       --accent2: #7c4dff;
       --good: #00e676;
       --warn: #ffca28;
-      --text: #eef2ff;
-      --muted: #8b95b0;
+      --text: #f3f5fc;
+      --muted: #8c96b0;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: radial-gradient(circle at 20% 0%, #12172a 0%, var(--bg) 60%);
+      background: radial-gradient(ellipse at 18% 0%, #171428 0%, #090b12 45%, var(--bg) 100%);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
       min-height: 100vh;
       display: flex;
       flex-direction: column;
+      overflow-x: hidden;
     }
+
+    /* ---------------- Top Cinema Navigation ---------------- */
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 16px 28px;
+      gap: 10px;
+      padding: 10px 20px;
       border-bottom: 1px solid var(--border);
-      background: rgba(8, 9, 13, 0.85);
-      backdrop-filter: blur(12px);
+      background: rgba(6, 7, 11, 0.90);
+      backdrop-filter: blur(14px);
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: 30;
+      flex-wrap: nowrap;
+    }
+    @media (max-width: 1120px) {
+      header { flex-wrap: wrap; }
+      .brand-sub { display: none; }
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      font-size: 1.05rem;
+      gap: 11px;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      font-size: 1.08rem;
     }
-    .brand-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--accent);
-      box-shadow: 0 0 12px var(--accent);
+    .brand-mark {
+      color: var(--crimson);
+      text-shadow: 0 0 18px var(--crimson-glow);
+    }
+    .brand-sub {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 0.80rem;
+      letter-spacing: 0.02em;
+      border-left: 1px solid var(--border-hi);
+      padding-left: 11px;
+    }
+    .nav-tabs {
+      display: flex;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    .nav-tab {
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 16px;
+      border-radius: 999px;
+      font-size: 0.80rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: all 0.16s ease;
+    }
+    .nav-tab:hover { color: var(--text); }
+    .nav-tab.active {
+      background: var(--crimson);
+      color: #fff;
+      box-shadow: 0 0 16px var(--crimson-glow);
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
     }
     .badge {
-      font-size: 0.72rem;
+      font-size: 0.70rem;
       padding: 4px 10px;
       border-radius: 999px;
-      border: 1px solid rgba(0, 229, 255, 0.35);
+      border: 1px solid rgba(0, 229, 255, 0.32);
       color: var(--accent);
-      background: rgba(0, 229, 255, 0.08);
+      background: rgba(0, 229, 255, 0.07);
       font-weight: 600;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      max-width: 260px;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
+    .icon-btn {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 11px;
+      border-radius: 9px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .icon-btn:hover { border-color: var(--accent); background: rgba(0, 229, 255, 0.08); }
+    .icon-btn.on { border-color: rgba(0, 230, 118, 0.5); color: var(--good); }
+
+    /* ---------------- Main Stream Layout ---------------- */
     main {
-      max-width: 1320px;
+      max-width: 1420px;
       width: 100%;
       margin: 0 auto;
-      padding: 22px 24px 40px;
+      padding: 20px 24px 40px;
       display: grid;
-      grid-template-columns: 1fr 340px;
+      grid-template-columns: 1fr 345px;
       gap: 20px;
       flex: 1;
+      transition: grid-template-columns 0.2s ease;
     }
-    @media (max-width: 980px) {
+    main.cinema-mode {
+      grid-template-columns: 1fr;
+      max-width: 1240px;
+    }
+    main.cinema-mode .sidebar { display: none; }
+    @media (max-width: 1040px) {
       main { grid-template-columns: 1fr; }
     }
+
     .stage-card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 18px;
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
+
+    /* ---------------- 16:9 Cinema Viewport ---------------- */
     .viewport {
       position: relative;
       width: 100%;
       aspect-ratio: 16 / 9;
-      background: #030407;
+      background: #020306;
       overflow: hidden;
+      user-select: none;
     }
     .viewport video {
       position: absolute;
@@ -97,70 +175,359 @@
       height: 100%;
       object-fit: cover;
       opacity: 0;
-      transition: opacity 0.28s ease;
+      transition: opacity 0.28s cubic-bezier(0.25, 0.8, 0.25, 1);
+      pointer-events: none;
     }
     .viewport video.active { opacity: 1; z-index: 2; }
+    .viewport video.under { opacity: 1; z-index: 1; }
+
+    /* Cinematic letterbox subtle vignette */
+    .viewport::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 3;
+      box-shadow: inset 0 60px 80px -40px rgba(0, 0, 0, 0.72),
+                  inset 0 -110px 90px -30px rgba(0, 0, 0, 0.88);
+    }
+
+    /* ---------------- Netflix Hero Landing Overlay ---------------- */
+    .hero-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 26px 30px 24px;
+      background:
+        radial-gradient(ellipse at 78% 24%, rgba(0, 229, 255, 0.16) 0%, transparent 55%),
+        radial-gradient(ellipse at 18% 78%, rgba(229, 9, 20, 0.22) 0%, transparent 52%),
+        linear-gradient(125deg, #0b0f1e 0%, #070911 55%, #110b19 100%);
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+    .hero-overlay.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    .hero-overlay.theme-orbital {
+      background:
+        radial-gradient(ellipse at 80% 25%, rgba(56, 189, 248, 0.22) 0%, transparent 55%),
+        radial-gradient(ellipse at 15% 80%, rgba(124, 77, 255, 0.24) 0%, transparent 52%),
+        linear-gradient(130deg, #060d1f 0%, #040712 58%, #0a1024 100%);
+    }
+    .hero-overlay.theme-nature {
+      background:
+        radial-gradient(ellipse at 80% 22%, rgba(251, 146, 60, 0.20) 0%, transparent 55%),
+        radial-gradient(ellipse at 16% 80%, rgba(16, 185, 129, 0.20) 0%, transparent 52%),
+        linear-gradient(130deg, #0b1318 0%, #070a0f 58%, #16100d 100%);
+    }
+    .hero-top-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .original-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #fff;
+    }
+    .original-tag .n-letter {
+      color: var(--crimson);
+      font-size: 1.05rem;
+      font-weight: 900;
+      letter-spacing: 0;
+    }
+    .proof-strip {
+      font-size: 0.71rem;
+      color: #cbd5e1;
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+    .proof-strip b { color: var(--good); }
+    .hero-center {
+      max-width: 680px;
+      margin: auto 0;
+    }
+    .ep-code {
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .hero-title {
+      font-size: clamp(1.65rem, 3.2vw, 2.55rem);
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1.06;
+      margin-bottom: 10px;
+      text-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+    }
+    .hero-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      margin-bottom: 12px;
+    }
+    .match-score { color: var(--good); font-weight: 800; }
+    .meta-box {
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .hero-synopsis {
+      font-size: 0.90rem;
+      line-height: 1.48;
+      color: rgba(243, 245, 252, 0.86);
+      margin-bottom: 18px;
+      max-width: 600px;
+    }
+    .hero-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn-play-hero {
+      background: #fff;
+      color: #090b12;
+      font-weight: 800;
+      font-size: 0.95rem;
+      padding: 11px 24px;
+      border-radius: 10px;
+      border: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+      transition: transform 0.12s ease, background 0.15s;
+    }
+    .btn-play-hero:hover { background: #e8edf8; transform: translateY(-1px); }
+    .btn-play-hero:active { transform: scale(0.98); }
+    .hero-ep-cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-top: 14px;
+    }
+    @media (max-width: 720px) {
+      .hero-ep-cards { grid-template-columns: 1fr; }
+      .hero-overlay { padding: 16px; }
+    }
+    .ep-card {
+      background: rgba(12, 16, 26, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 11px;
+      padding: 10px 12px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      transition: all 0.16s ease;
+    }
+    .ep-card:hover { border-color: rgba(255, 255, 255, 0.35); background: rgba(20, 25, 40, 0.88); }
+    .ep-card.selected {
+      border-color: var(--crimson);
+      background: rgba(229, 9, 20, 0.14);
+      box-shadow: 0 0 0 1px rgba(229, 9, 20, 0.4);
+    }
+    .ep-card .ec-num { font-size: 0.66rem; font-weight: 800; color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; }
+    .ep-card .ec-name { font-size: 0.85rem; font-weight: 800; margin: 2px 0; }
+    .ep-card .ec-genre { font-size: 0.70rem; color: var(--muted); }
+
+    /* ---------------- Cold-Start / Initial Render Overlay ---------------- */
+    .loading-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 9;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 28px;
+      background: radial-gradient(circle at 50% 45%, rgba(16, 22, 38, 0.94), rgba(4, 5, 10, 0.98));
+    }
+    .loading-overlay.visible { display: flex; }
+    .load-ep-label {
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      color: var(--crimson);
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .load-title { font-size: 1.5rem; font-weight: 900; margin-bottom: 14px; }
+    .load-stage {
+      font-size: 0.88rem;
+      color: var(--accent);
+      font-weight: 600;
+      margin-bottom: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .load-sub { font-size: 0.78rem; color: var(--muted); max-width: 460px; line-height: 1.45; }
+
+    /* ---------------- Live HUD Overlays on Video ---------------- */
     .overlay-top {
       position: absolute;
       top: 14px;
-      left: 14px;
-      right: 14px;
-      z-index: 5;
+      left: 16px;
+      right: 16px;
+      z-index: 6;
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
+      align-items: center;
+      gap: 10px;
       pointer-events: none;
     }
     .pill {
-      background: rgba(8, 10, 16, 0.78);
-      backdrop-filter: blur(8px);
+      background: rgba(8, 10, 16, 0.76);
+      backdrop-filter: blur(10px);
       border: 1px solid rgba(255, 255, 255, 0.14);
       padding: 6px 12px;
       border-radius: 999px;
-      font-size: 0.78rem;
-      display: flex;
+      font-size: 0.76rem;
+      font-weight: 600;
+      display: inline-flex;
       align-items: center;
       gap: 8px;
+      font-variant-numeric: tabular-nums;
     }
     .live-dot {
       width: 8px; height: 8px; border-radius: 50%;
-      background: var(--good);
-      box-shadow: 0 0 8px var(--good);
-      animation: pulse 1.4s infinite;
+      background: var(--crimson);
+      box-shadow: 0 0 10px var(--crimson);
+      animation: pulse 1.3s infinite;
     }
+    .live-dot.good { background: var(--good); box-shadow: 0 0 10px var(--good); }
     @keyframes pulse {
       0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(0.85); }
+      50% { opacity: 0.4; transform: scale(0.84); }
     }
+
+    /* Subtitles + Live Segmented Episode Timeline */
     .overlay-bottom {
       position: absolute;
       bottom: 0; left: 0; right: 0;
-      z-index: 5;
-      padding: 28px 18px 14px;
-      background: linear-gradient(transparent, rgba(5, 6, 10, 0.92));
+      z-index: 6;
+      padding: 24px 18px 14px;
       pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
-    .scene-caption {
-      font-size: 0.92rem;
-      color: #f3f6ff;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
-      margin-bottom: 8px;
+    .subtitle-box {
+      align-self: center;
+      text-align: center;
+      max-width: 84%;
+      padding: 6px 14px;
+      border-radius: 8px;
+      background: rgba(4, 6, 12, 0.72);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: opacity 0.2s ease;
     }
-    .buffer-bar {
-      height: 4px;
+    .subtitle-box.hidden { opacity: 0; }
+    .sub-kicker {
+      font-size: 0.64rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 2px;
+    }
+    .sub-line {
+      font-size: 0.96rem;
+      font-weight: 500;
+      color: #ffffff;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+      line-height: 1.35;
+    }
+
+    /* Segmented Episode Timeline — Playhead vs GPU Buffer Ahead */
+    .timeline-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .timeline-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.69rem;
+      color: rgba(243, 245, 252, 0.80);
+      font-variant-numeric: tabular-nums;
+    }
+    .timeline-legend {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+    .leg-item { display: inline-flex; align-items: center; gap: 5px; }
+    .leg-swatch { width: 10px; height: 4px; border-radius: 2px; display: inline-block; }
+    .ep-timeline {
+      display: flex;
+      gap: 4px;
       width: 100%;
-      background: rgba(255, 255, 255, 0.12);
+      height: 6px;
+    }
+    .tl-seg {
+      flex: 1;
+      height: 100%;
+      background: rgba(255, 255, 255, 0.16);
       border-radius: 999px;
       overflow: hidden;
+      position: relative;
     }
-    .buffer-fill {
+    .tl-seg.done { background: rgba(229, 9, 20, 0.85); }
+    .tl-seg.ready {
+      background: linear-gradient(90deg, rgba(0, 229, 255, 0.72), rgba(0, 230, 118, 0.82));
+      box-shadow: 0 0 8px rgba(0, 229, 255, 0.45);
+    }
+    .tl-seg.directed.ready {
+      background: linear-gradient(90deg, #ffca28, #00e676);
+      box-shadow: 0 0 10px rgba(255, 202, 40, 0.55);
+    }
+    .tl-seg.rendering {
+      background: rgba(0, 229, 255, 0.22);
+    }
+    .tl-seg.rendering::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      animation: sweep 1.1s linear infinite;
+    }
+    @keyframes sweep {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+    .tl-playhead {
       height: 100%;
       width: 0%;
-      background: linear-gradient(90deg, var(--accent), var(--accent2));
-      transition: width 0.15s linear;
+      background: linear-gradient(90deg, var(--crimson), #ff4d5a);
+      border-radius: 999px;
     }
+
+    /* ---------------- Interactive Director & Player Controls ---------------- */
     .controls {
-      padding: 16px 18px;
+      padding: 14px 18px 16px;
       display: flex;
       flex-direction: column;
       gap: 12px;
@@ -168,44 +535,122 @@
     }
     .control-row {
       display: flex;
-      gap: 10px;
+      gap: 9px;
       flex-wrap: wrap;
       align-items: center;
     }
+    .director-bar {
+      background: rgba(0, 229, 255, 0.04);
+      border: 1px solid rgba(0, 229, 255, 0.18);
+      border-radius: 12px;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .director-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .director-title {
+      font-size: 0.73rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .director-hint { font-size: 0.72rem; color: var(--muted); }
+    .branch-chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .branch-chip {
+      background: rgba(255, 255, 255, 0.055);
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .branch-chip:hover {
+      border-color: var(--accent);
+      background: rgba(0, 229, 255, 0.12);
+      color: #fff;
+      transform: translateY(-1px);
+    }
+    .branch-chip.queued-flash {
+      border-color: var(--good);
+      background: rgba(0, 230, 118, 0.18);
+      color: var(--good);
+    }
+
     select, input[type="text"] {
       background: rgba(255, 255, 255, 0.05);
       border: 1px solid var(--border);
       color: var(--text);
-      padding: 10px 13px;
+      padding: 9px 12px;
       border-radius: 10px;
-      font-size: 0.88rem;
+      font-size: 0.84rem;
       outline: none;
     }
-    input[type="text"] { flex: 1; min-width: 240px; }
+    input[type="text"] { flex: 1; min-width: 220px; }
     input[type="text"]:focus, select:focus { border-color: var(--accent); }
-    button {
-      background: linear-gradient(135deg, var(--accent), #0091ea);
-      color: #041019;
+
+    button.primary {
+      background: var(--crimson);
+      color: #fff;
       font-weight: 700;
       border: none;
-      padding: 10px 18px;
+      padding: 9px 17px;
       border-radius: 10px;
       cursor: pointer;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
       transition: transform 0.1s ease, opacity 0.15s;
     }
-    button:hover { opacity: 0.92; }
-    button:active { transform: scale(0.98); }
+    button.primary:hover { opacity: 0.92; }
+    button.cyan {
+      background: linear-gradient(135deg, var(--accent), #0091ea);
+      color: #041019;
+      font-weight: 800;
+      border: none;
+      padding: 9px 16px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.84rem;
+    }
     button.secondary {
-      background: rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.07);
       color: var(--text);
       border: 1px solid var(--border);
+      padding: 9px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.83rem;
+      font-weight: 600;
     }
+    button.secondary:hover { border-color: var(--border-hi); }
     button.danger {
-      background: rgba(255, 82, 82, 0.18);
+      background: rgba(229, 9, 20, 0.16);
       color: #ff8a80;
-      border: 1px solid rgba(255, 82, 82, 0.35);
+      border: 1px solid rgba(229, 9, 20, 0.42);
+      padding: 9px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.83rem;
+      font-weight: 700;
     }
+
+    /* ---------------- Right Sidebar ---------------- */
     .sidebar {
       display: flex;
       flex-direction: column;
@@ -215,35 +660,52 @@
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 16px;
-      padding: 16px;
+      padding: 15px 16px;
     }
     .card h3 {
-      font-size: 0.78rem;
+      font-size: 0.74rem;
       text-transform: uppercase;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.11em;
       color: var(--muted);
-      margin-bottom: 12px;
+      margin-bottom: 11px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
     }
     .stat-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      gap: 9px;
     }
     .stat {
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 10px 12px;
+      padding: 9px 11px;
     }
-    .stat .label { font-size: 0.72rem; color: var(--muted); }
-    .stat .val { font-size: 1.18rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .stat .label { font-size: 0.70rem; color: var(--muted); }
+    .stat .val { font-size: 1.12rem; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
     .val.good { color: var(--good); }
     .val.accent { color: var(--accent); }
+
+    .gpu-activity {
+      margin-top: 10px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: rgba(0, 229, 255, 0.05);
+      border: 1px solid rgba(0, 229, 255, 0.18);
+      font-size: 0.76rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
     .queue-list {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      max-height: 310px;
+      max-height: 370px;
       overflow-y: auto;
     }
     .q-item {
@@ -251,47 +713,37 @@
       border-radius: 10px;
       border: 1px solid var(--border);
       background: rgba(255, 255, 255, 0.025);
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       line-height: 1.35;
     }
-    .q-item.playing { border-color: var(--good); background: rgba(0, 230, 118, 0.08); }
-    .q-item.rendering { border-color: var(--accent); background: rgba(0, 229, 255, 0.08); }
-    .q-item.ready { border-color: rgba(124, 77, 255, 0.5); }
+    .q-item.playing { border-color: var(--crimson); background: rgba(229, 9, 20, 0.10); }
+    .q-item.rendering { border-color: var(--accent); background: rgba(0, 229, 255, 0.09); }
+    .q-item.ready { border-color: rgba(0, 230, 118, 0.55); background: rgba(0, 230, 118, 0.06); }
+    .q-item.done { opacity: 0.58; }
     .q-tag {
-      font-size: 0.68rem;
-      font-weight: 700;
+      font-size: 0.66rem;
+      font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.06em;
       margin-bottom: 3px;
-      display: inline-block;
-    }
-    .nav-tabs {
       display: flex;
-      gap: 8px;
-      background: rgba(255, 255, 255, 0.04);
-      padding: 4px;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .q-badge-dir {
+      color: var(--warn);
+      font-size: 0.64rem;
+      border: 1px solid rgba(255, 202, 40, 0.4);
+      padding: 1px 5px;
       border-radius: 999px;
-      border: 1px solid var(--border);
     }
-    .nav-tab {
-      background: transparent;
-      color: var(--muted);
-      padding: 7px 15px;
-      border-radius: 999px;
-      font-size: 0.8rem;
-      font-weight: 600;
-      cursor: pointer;
-      border: none;
-    }
-    .nav-tab.active {
-      background: linear-gradient(135deg, var(--accent), #0091ea);
-      color: #041019;
-    }
+
+    /* ---------------- Side-by-Side Race Tab ---------------- */
     .compare-wrap {
-      max-width: 1320px;
+      max-width: 1360px;
       width: 100%;
       margin: 0 auto;
-      padding: 22px 24px 40px;
+      padding: 20px 24px 40px;
       display: none;
       flex-direction: column;
       gap: 18px;
@@ -323,12 +775,12 @@
       border-bottom: 1px solid var(--border);
       gap: 10px;
     }
-    .race-title { font-weight: 700; font-size: 0.94rem; }
-    .race-sub { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
+    .race-title { font-weight: 700; font-size: 0.92rem; }
+    .race-sub { font-size: 0.73rem; color: var(--muted); margin-top: 2px; }
     .timer-pill {
       font-variant-numeric: tabular-nums;
       font-weight: 800;
-      font-size: 1.05rem;
+      font-size: 1.02rem;
       padding: 6px 12px;
       border-radius: 10px;
       background: rgba(255, 255, 255, 0.06);
@@ -357,7 +809,7 @@
       text-align: center;
       color: var(--muted);
       padding: 20px;
-      font-size: 0.88rem;
+      font-size: 0.86rem;
       line-height: 1.5;
     }
     .spinner {
@@ -377,8 +829,8 @@
       border-top: 1px solid var(--border);
     }
     .rm { background: rgba(255, 255, 255, 0.03); border-radius: 8px; padding: 8px 10px; }
-    .rm .k { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .rm .v { font-size: 0.96rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .rm .k { font-size: 0.67rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .rm .v { font-size: 0.94rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
     .winner-banner {
       display: none;
       padding: 14px 18px;
@@ -402,7 +854,6 @@
       cursor: pointer;
     }
     .chip:hover { border-color: var(--accent); color: var(--accent); }
-    /* Published-SOTA & Live Pace Reference Bar Chart */
     .pace-card {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -426,10 +877,7 @@
       letter-spacing: 0.08em;
       color: var(--text);
     }
-    .pace-note {
-      font-size: 0.74rem;
-      color: var(--muted);
-    }
+    .pace-note { font-size: 0.74rem; color: var(--muted); }
     .pace-chart {
       position: relative;
       display: flex;
@@ -443,26 +891,10 @@
       align-items: center;
       gap: 12px;
     }
-    @media (max-width: 960px) {
-      .pace-row { grid-template-columns: 1fr; gap: 4px; }
-    }
-    .pace-label {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .pace-label .name {
-      font-size: 0.82rem;
-      font-weight: 700;
-      color: var(--text);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .pace-label .sub {
-      font-size: 0.70rem;
-      color: var(--muted);
-    }
+    @media (max-width: 960px) { .pace-row { grid-template-columns: 1fr; gap: 4px; } }
+    .pace-label { display: flex; flex-direction: column; gap: 2px; }
+    .pace-label .name { font-size: 0.82rem; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .pace-label .sub { font-size: 0.70rem; color: var(--muted); }
     .pace-tag {
       font-size: 0.62rem;
       font-weight: 700;
@@ -484,69 +916,28 @@
       border-radius: 8px;
       overflow: visible;
     }
-    .pace-fill {
-      height: 100%;
-      border-radius: 7px;
-      width: 0%;
-      transition: width 0.12s linear;
-    }
-    .pace-fill.vsqa {
-      background: linear-gradient(90deg, #00e5ff, #00e676);
-      box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
-    }
-    .pace-fill.opp {
-      background: linear-gradient(90deg, #ffb300, #fb7185);
-    }
+    .pace-fill { height: 100%; border-radius: 7px; width: 0%; transition: width 0.12s linear; }
+    .pace-fill.vsqa { background: linear-gradient(90deg, #00e5ff, #00e676); box-shadow: 0 0 12px rgba(0, 229, 255, 0.35); }
+    .pace-fill.opp { background: linear-gradient(90deg, #ffb300, #fb7185); }
     .pace-fill.jet {
-      background: repeating-linear-gradient(
-        -45deg,
-        rgba(168, 85, 247, 0.55),
-        rgba(168, 85, 247, 0.55) 7px,
-        rgba(168, 85, 247, 0.28) 7px,
-        rgba(168, 85, 247, 0.28) 14px
-      );
+      background: repeating-linear-gradient(-45deg, rgba(168, 85, 247, 0.55), rgba(168, 85, 247, 0.55) 7px, rgba(168, 85, 247, 0.28) 7px, rgba(168, 85, 247, 0.28) 14px);
       border: 1px dashed rgba(192, 132, 252, 0.8);
     }
     .pace-fill.lightwan {
-      background: repeating-linear-gradient(
-        -45deg,
-        rgba(148, 163, 184, 0.42),
-        rgba(148, 163, 184, 0.42) 7px,
-        rgba(148, 163, 184, 0.20) 7px,
-        rgba(148, 163, 184, 0.20) 14px
-      );
+      background: repeating-linear-gradient(-45deg, rgba(148, 163, 184, 0.42), rgba(148, 163, 184, 0.42) 7px, rgba(148, 163, 184, 0.20) 7px, rgba(148, 163, 184, 0.20) 14px);
       border: 1px dashed rgba(148, 163, 184, 0.65);
     }
     .pace-rt-marker {
-      position: absolute;
-      top: -6px;
-      bottom: -6px;
-      width: 2px;
-      border-left: 2px dashed var(--good);
-      pointer-events: none;
-      z-index: 3;
+      position: absolute; top: -6px; bottom: -6px; width: 2px;
+      border-left: 2px dashed var(--good); pointer-events: none; z-index: 3;
     }
     .pace-rt-pill {
-      position: absolute;
-      top: -20px;
-      transform: translateX(-50%);
-      font-size: 0.66rem;
-      font-weight: 700;
-      color: var(--good);
-      background: rgba(0, 230, 118, 0.12);
-      border: 1px solid rgba(0, 230, 118, 0.45);
-      padding: 1px 6px;
-      border-radius: 999px;
-      white-space: nowrap;
-      pointer-events: none;
+      position: absolute; top: -20px; transform: translateX(-50%);
+      font-size: 0.66rem; font-weight: 700; color: var(--good);
+      background: rgba(0, 230, 118, 0.12); border: 1px solid rgba(0, 230, 118, 0.45);
+      padding: 1px 6px; border-radius: 999px; white-space: nowrap; pointer-events: none;
     }
-    .pace-val {
-      font-size: 0.80rem;
-      font-weight: 700;
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
+    .pace-val { font-size: 0.80rem; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .baseline-callout {
       margin-top: 10px;
       padding: 10px 14px;
@@ -561,85 +952,173 @@
       gap: 10px;
     }
     .baseline-callout .tag {
-      flex: 0 0 auto;
-      font-size: 0.66rem;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: rgba(168, 85, 247, 0.18);
-      color: #d8b4fe;
-      border: 1px solid rgba(192, 132, 252, 0.45);
-      margin-top: 1px;
+      flex: 0 0 auto; font-size: 0.66rem; font-weight: 800; text-transform: uppercase;
+      letter-spacing: 0.06em; padding: 3px 8px; border-radius: 999px;
+      background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(192, 132, 252, 0.45); margin-top: 1px;
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <div class="brand-dot"></div>
-      <span>JETSTREAM</span>
-      <span style="color:var(--muted);font-weight:500;font-size:0.86rem;">A Stream That Renders Itself</span>
+      <span class="brand-mark">JETSTREAM</span>
+      <span class="brand-sub">A Stream That Renders Itself</span>
     </div>
     <div class="nav-tabs">
-      <button class="nav-tab active" id="tab-stream">Live Self-Rendering Stream</button>
-      <button class="nav-tab" id="tab-compare">Side-by-Side Race &amp; SOTA Benchmark</button>
+      <button class="nav-tab active" id="tab-stream">Live Episode Player</button>
+      <button class="nav-tab" id="tab-compare">Side-by-Side SOTA Race</button>
     </div>
-    <div class="badge" id="gpu-badge">Open-VSQA v7 sm_120a · 128×64 SLA · 1-Pass Smooth-K/V · Pad-Fold CA · Per-64 P</div>
+    <div class="header-right">
+      <button class="icon-btn on" id="btn-audio" title="Toggle procedural ambient cinema score (M)">Score: On</button>
+      <button class="icon-btn on" id="btn-cc" title="Toggle story subtitles (C)">CC: On</button>
+      <button class="icon-btn" id="btn-cinema" title="Hide/show telemetry sidebar">Cinema View</button>
+      <div class="badge" id="gpu-badge">Open-VSQA v7 · Blackwell sm_120a NVFP4</div>
+    </div>
   </header>
 
   <main id="view-stream">
     <section class="stage-card">
-      <div class="viewport">
-        <video id="vid-a" playsinline muted></video>
-        <video id="vid-b" playsinline muted></video>
+      <div class="viewport" id="viewport">
+        <video id="vid-a" playsinline muted preload="auto"></video>
+        <video id="vid-b" playsinline muted preload="auto"></video>
 
-        <div class="overlay-top">
-          <div class="pill">
-            <span class="live-dot" id="live-dot"></span>
-            <span id="status-text">Idle · Press Start Live Stream</span>
+        <!-- Netflix-Style Episode Hero Overlay (visible when idle) -->
+        <div class="hero-overlay" id="hero-overlay">
+          <div class="hero-top-meta">
+            <div class="original-tag">
+              <span class="n-letter">J</span>
+              <span>LIVE ORIGINAL · 1× BLACKWELL GPU PER VIEWER</span>
+            </div>
+            <div class="proof-strip">
+              RTX 5090 Verified: <b>7.995s</b> @ 720p 3-step (<b>1.45×</b> vs JetDiffusion) · <b>39.1×</b> vs FA2 · <b>83.13%</b> VBench
+            </div>
           </div>
-          <div class="pill" id="buffer-pill">Buffer: 0 scenes ahead</div>
+
+          <div class="hero-center">
+            <div class="ep-code" id="hero-ep-code">SEASON 1 · EPISODE 1</div>
+            <h1 class="hero-title" id="hero-title">RAIN PROTOCOL</h1>
+            <div class="hero-meta-row" id="hero-meta">
+              <span class="match-score">1.40× Real-Time</span>
+              <span>2026</span>
+              <span class="meta-box">NVFP4 14B</span>
+              <span class="meta-box">INTERACTIVE</span>
+              <span>Infinite Live Episode · Zero Pre-Rendered Video</span>
+            </div>
+            <p class="hero-synopsis" id="hero-synopsis">
+              In rain-drenched Neo-Tokyo 2099, a silver-jacket courier races across elevated maglev corridors and glass tunnels carrying an encrypted neural core. Every scene renders live on 1× Blackwell GPU while the previous scene plays.
+            </p>
+            <div class="hero-actions">
+              <button class="btn-play-hero" id="btn-hero-play">
+                <span>&#9654;</span>
+                <span>Watch Live Episode</span>
+              </button>
+              <button class="secondary" id="btn-hero-race">Compare vs SOTA Baselines</button>
+            </div>
+          </div>
+
+          <div class="hero-ep-cards" id="hero-ep-cards">
+            <button class="ep-card selected" data-ep="cyberpunk">
+              <div class="ec-num">S01 · E01</div>
+              <div class="ec-name">Rain Protocol</div>
+              <div class="ec-genre">Sci-Fi Noir · Neo-Tokyo 2099</div>
+            </button>
+            <button class="ep-card" data-ep="orbital">
+              <div class="ec-num">S01 · E02</div>
+              <div class="ec-name">Europa Deep</div>
+              <div class="ec-genre">Deep Space · Subsurface Ocean</div>
+            </button>
+            <button class="ep-card" data-ep="nature">
+              <div class="ec-num">S01 · E03</div>
+              <div class="ec-name">Last Light</div>
+              <div class="ec-genre">Nature Cinema · Patagonia</div>
+            </button>
+          </div>
         </div>
 
-        <div class="overlay-bottom">
-          <div class="scene-caption" id="scene-caption">
-            Choose an episodic storyline and press Start — Scene k+1 renders live on 1× Blackwell GPU while Scene k plays.
+        <!-- Cold-Start / First Scene Render Loading Overlay -->
+        <div class="loading-overlay" id="loading-overlay">
+          <div class="load-ep-label" id="load-ep-label">S01 · E01 · LIVE RENDER</div>
+          <div class="load-title" id="load-title">RAIN PROTOCOL</div>
+          <div class="spinner"></div>
+          <div class="load-stage" id="load-stage">Waking dedicated 1× Blackwell GPU...</div>
+          <div class="load-sub" id="load-sub">
+            Zero pre-rendered video files exist on disk. Once Scene 1 starts playing, Scene 2 renders live in the background before Scene 1 ends.
           </div>
-          <div class="buffer-bar"><div class="buffer-fill" id="progress-fill"></div></div>
+        </div>
+
+        <!-- Top Live Status Pills -->
+        <div class="overlay-top" id="overlay-top" style="display:none;">
+          <div class="pill">
+            <span class="live-dot" id="live-dot"></span>
+            <span id="status-text">LIVE · Scene 1</span>
+          </div>
+          <div class="pill" id="buffer-pill">GPU Buffer: 0 scenes ahead</div>
+        </div>
+
+        <!-- Bottom Subtitles & Multi-Scene Live Render Timeline -->
+        <div class="overlay-bottom" id="overlay-bottom" style="display:none;">
+          <div class="subtitle-box" id="subtitle-box">
+            <div class="sub-kicker" id="sub-kicker">S01 · E01 · SCENE 1</div>
+            <div class="sub-line" id="scene-caption"></div>
+          </div>
+
+          <div class="timeline-wrap">
+            <div class="timeline-meta">
+              <span id="tl-status-left">Scene 1 / 6</span>
+              <div class="timeline-legend">
+                <span class="leg-item"><span class="leg-swatch" style="background:var(--crimson);"></span>Playing</span>
+                <span class="leg-item"><span class="leg-swatch" style="background:var(--accent);"></span>GPU Rendered Ahead</span>
+              </div>
+              <span id="tl-status-right">0.0s / 3.8s</span>
+            </div>
+            <div class="ep-timeline" id="ep-timeline"></div>
+          </div>
         </div>
       </div>
 
+      <!-- Interactive Director Controls -->
       <div class="controls">
         <div class="control-row">
-          <select id="story-select">
-            <option value="cyberpunk">Episode 1: Neon Tokyo 2099 (6 scenes)</option>
-            <option value="orbital">Episode 2: Europa Ice Diver (6 scenes)</option>
-            <option value="nature">Episode 3: Patagonia Time-Lapse (6 scenes)</option>
+          <select id="story-select" title="Choose Episode">
+            <option value="cyberpunk" selected>S01·E01: Rain Protocol (Neo-Tokyo 2099)</option>
+            <option value="orbital">S01·E02: Europa Deep (Subsurface Ocean)</option>
+            <option value="nature">S01·E03: Last Light (Patagonia Wild)</option>
           </select>
-          <select id="res-select">
-            <option value="480p" selected>480p Live Real-Time (61×448×896 · 2.73s / 1.40× RT)</option>
-            <option value="720p">720p Cinema HD (77×768×1280 · 7.31s @ 3-step · 9.63s @ 4-step)</option>
+          <select id="res-select" title="Stream Resolution">
+            <option value="480p" selected>480p Live Real-Time (2.71s · 1.40× RT)</option>
+            <option value="720p">720p Cinema HD (7.31s 3-step · 9.63s 4-step)</option>
           </select>
-          <select id="steps-select">
-            <option value="4" selected>4 Steps (Max Quality · 1.40× RT @ 480p · 9.63s @ 720p)</option>
-            <option value="3">3 Steps Turbo (1.83× RT @ 480p · 7.31s @ 720p)</option>
+          <select id="steps-select" title="Denoising Steps">
+            <option value="4" selected>4 Steps · Max Quality (1.40× RT @ 480p)</option>
+            <option value="3">3 Steps · Turbo (1.83× RT @ 480p · 7.31s @ 720p)</option>
           </select>
-          <button id="btn-start">Start Live Stream</button>
-          <button id="btn-stop" class="danger" style="display:none;">Stop</button>
+          <button id="btn-start" class="primary">&#9654; Watch Episode</button>
+          <button id="btn-pause" class="secondary" style="display:none;">Pause</button>
+          <button id="btn-stop" class="danger" style="display:none;">End Episode</button>
+          <button id="btn-fullscreen" class="secondary" style="margin-left:auto;" title="Fullscreen Cinema (F)">Fullscreen</button>
         </div>
 
-        <div class="control-row">
-          <input id="steer-input" type="text" placeholder="Direct the NEXT scene live while watching (e.g. 'A silver airship descends through glowing rainclouds...')" />
-          <button id="btn-steer" class="secondary">Queue Next Scene</button>
+        <!-- Bandersnatch-Style Interactive Branching + Live Director Prompt -->
+        <div class="director-bar">
+          <div class="director-head">
+            <span class="director-title">Direct Scene k+1 Live (Interactive Story Twist)</span>
+            <span class="director-hint" id="director-hint">Click a twist or write your own — inherits episode visual style &amp; renders immediately for the next cut</span>
+          </div>
+          <div class="branch-chips" id="branch-chips"></div>
+          <div class="control-row">
+            <input id="steer-input" type="text" placeholder="Or direct your own next scene (press Enter — e.g. 'An armored drone drops through the neon rain blocking the bridge...')" />
+            <button id="btn-steer" class="cyan">Direct Next Scene</button>
+          </div>
         </div>
       </div>
     </section>
 
     <aside class="sidebar">
       <div class="card">
-        <h3>Live Kernel Telemetry</h3>
+        <h3>
+          <span>Live Kernel Telemetry</span>
+          <span style="color:var(--good);font-size:0.68rem;">1× GPU / Viewer</span>
+        </h3>
         <div class="stat-grid">
           <div class="stat">
             <div class="label">Last Scene E2E</div>
@@ -666,10 +1145,17 @@
             <div class="val good" id="m-rebuf">0</div>
           </div>
         </div>
+        <div class="gpu-activity" id="gpu-activity">
+          <span>GPU Worker</span>
+          <b style="color:var(--muted);" id="gpu-activity-val">Standby</b>
+        </div>
       </div>
 
       <div class="card" style="flex:1;">
-        <h3>Scene Render Pipeline</h3>
+        <h3>
+          <span>Scene Render Pipeline</span>
+          <span style="font-size:0.68rem;color:var(--accent);" id="pipe-count">0 / 6</span>
+        </h3>
         <div class="queue-list" id="queue-list"></div>
       </div>
     </aside>
@@ -697,7 +1183,7 @@
           <option value="0.85">85% Sparse</option>
         </select>
         <input id="cmp-seed" type="text" value="42" style="flex:0 0 74px;min-width:74px;text-align:center;" title="Random Seed" />
-        <button id="btn-race">Run Live Race</button>
+        <button id="btn-race" class="cyan">Run Live Race</button>
       </div>
       <div class="preset-row">
         <span style="font-size:0.75rem;color:var(--muted);align-self:center;">Presets:</span>
@@ -708,7 +1194,7 @@
       <div class="baseline-callout" id="baseline-callout">
         <span class="tag">JetDiffusion Table 8 Baseline</span>
         <span id="baseline-callout-text">
-          <b>JetDiffusion</b> (arXiv:2611.33268, 11.64s @ 720p 3-step) is closed-source (no public weights). <b>TurboDiffusion-14B</b> (<code>thu-ml/TurboDiffusion</code>) is one of the main open-source baselines in <b>JetDiffusion's own Table 8 (27.33 s @ 720p 3-step, RTX 5090, VBench 80.16)</b> — running live here with its official 14B checkpoint, Triton SLA + <code>proj_l</code>, rCM sampler, and TAEHV on the exact same GPU &amp; prompt.
+          <b>JetDiffusion</b> (arXiv:2611.33268, <b>11.64s</b> @ 720p 3-step on RTX 5090) has no public code. On a physical 32 GB RTX 5090, <b>Open-VSQA v7</b> hits <b>7.995s</b> (<b>1.45× faster</b>, zero offload, <b>39.1×</b> faster sparse attention than FA2, <b>83.05–83.13%</b> official 16/16 VBench). Below, race live against <b>TurboDiffusion-14B</b> (JetDiffusion's Table 8 open baseline: 27.33s @ 720p 3-step) on the exact same GPU &amp; prompt.
         </span>
       </div>
     </div>
@@ -728,8 +1214,8 @@
       <div class="race-card vsqa">
         <div class="race-head">
           <div>
-            <div class="race-title" style="color:var(--accent);">Open-VSQA v7 sm_120a (Ours · 128×64 SLA + 1-Pass Smooth-K/V + Pad-Fold CA + Per-64 P)</div>
-            <div class="race-sub">Custom PTX mxf4nvf4 (892 TFLOPS) · Fused NVFP4 epilogues · CRF 17 HD stream</div>
+            <div class="race-title" style="color:var(--accent);">Open-VSQA v7 sm_120a (Ours · 128×64 SLA + Smooth-K/V + Pad-Fold CA)</div>
+            <div class="race-sub">Custom PTX mxf4nvf4 (898.3 TFLOPS 90% sparse · 39.1× vs FA2 on 5090) · Fused NVFP4 epilogues</div>
           </div>
           <div class="timer-pill" id="t-vsqa">0.00s</div>
         </div>
@@ -748,8 +1234,8 @@
       <div class="race-card dense">
         <div class="race-head">
           <div>
-            <div class="race-title" style="color:var(--warn);" id="cmp-right-title">BF16 Block-Sparse SLA (Open Sparse Baseline · No 4-bit Attention)</div>
-            <div class="race-sub" id="cmp-right-sub">Exact same 1D 128×64 centered SLA routing &amp; 14B NVFP4 weights — native Triton BF16 SLA kernel (zero torch.gather)</div>
+            <div class="race-title" style="color:var(--warn);" id="cmp-right-title">TurboDiffusion-14B (Official Wan2.1-14B SLA + rCM · Live Open SOTA)</div>
+            <div class="race-sub" id="cmp-right-sub">JetDiffusion Table 8 open baseline (27.33s @ 720p 3-step, RTX 5090) — live Triton SLA + proj_l + rCM + TAEHV</div>
           </div>
           <div class="timer-pill" id="t-dense">0.00s</div>
         </div>
@@ -770,14 +1256,14 @@
       <div class="pace-header">
         <h3>Live Race vs Published SOTA Pace Reference</h3>
         <span class="pace-note" id="pace-context">
-          Live runs on 1× RTX-PRO-6000 (188 SMs) vs published RTX 5090 (170 SMs, +10.6% SMs). JetDiffusion (arXiv:2611.33268) is closed-source (no code/weights) — shown as dashed reference.
+          Live runs on 1× RTX-PRO-6000 (188 SMs) · Physical RTX 5090 (170 SMs) verified at 7.995s @ 720p 3-step (1.45× faster than closed JetDiffusion 11.64s).
         </span>
       </div>
       <div class="pace-chart" id="pace-chart">
         <div class="pace-row">
           <div class="pace-label">
             <div class="name">Open-VSQA v7 (Ours) <span class="pace-tag live" id="pace-tag-vsqa">MEASURED</span></div>
-            <div class="sub">1× RTX-PRO-6000 (188 SMs) · sm_120a NVFP4 128×64 SLA · Per-64 P</div>
+            <div class="sub">1× RTX-PRO-6000 (188 SMs) · sm_120a NVFP4 128×64 SLA · RTX 5090: 7.995s</div>
           </div>
           <div class="pace-track">
             <div class="pace-rt-pill" id="pace-rt-pill">1.0× RT (3.81s)</div>
@@ -789,8 +1275,8 @@
 
         <div class="pace-row">
           <div class="pace-label">
-            <div class="name"><span id="pace-opp-name">BF16 Block-Sparse SLA</span> <span class="pace-tag opp" id="pace-tag-opp">LIVE OPPONENT</span></div>
-            <div class="sub" id="pace-opp-sub">1× RTX-PRO-6000 · Exact same 128×64 SLA in BF16</div>
+            <div class="name"><span id="pace-opp-name">TurboDiffusion-14B</span> <span class="pace-tag opp" id="pace-tag-opp">LIVE OPPONENT</span></div>
+            <div class="sub" id="pace-opp-sub">1× RTX-PRO-6000 · Official TurboWan2.1-14B</div>
           </div>
           <div class="pace-track">
             <div class="pace-rt-marker" id="pace-rt-line-2"></div>
@@ -827,65 +1313,531 @@
   </section>
 
   <script>
-    const STORIES = {
-      cyberpunk: [
-        "A cinematic tracking shot of a neon-lit cyberpunk street in Tokyo during gentle rain, reflections shimmering on wet asphalt, photorealistic 35mm film.",
-        "A sleek elevated maglev tram gliding silently through towering holographic billboards in a misty rain-drenched futuristic district, warm amber and cyan lights.",
-        "Inside a cozy neon ramen stall at midnight, steam rising from a hot bowl while rain streaks down the glass window overlooking flying city traffic.",
-        "A lone courier on an electric cyber-motorcycle accelerating through an illuminated underwater glass tunnel with glowing blue ocean ripples overhead.",
-        "Aerial drone shot rising above skyscrapers into golden clouds pierced by vertical laser beacons at dawn over a sprawling neo-Tokyo bay.",
-        "Sunrise breaking over gleaming chrome rooftops, rain clearing into mist as birds soar past shimmering solar spires, serene cinematic finale."
-      ],
-      orbital: [
-        "Slow cinematic descent over the fractured frozen ice plains of Jupiter's moon Europa, giant banded Jupiter glowing brightly on the dark horizon.",
-        "A sleek white autonomous cryo-rover rolling across translucent blue ice ridges, kicking up fine sparkling ice crystals in low gravity.",
-        "Underwater view inside Europa's subsurface ocean, a bioluminescent research submersible shining twin beams through swirling deep-sea hydrothermal plumes.",
-        "Translucent alien jellyfish-like creatures glowing violet and turquoise drifting effortlessly past glowing volcanic vents on the ocean floor.",
-        "The submersible ascending rapidly through a sunlit cathedral of crystalline blue ice caverns toward the surface hatch.",
-        "Wide orbital shot of the glowing blue ice moon rotating silently beside Jupiter's great red spot in crisp starlight."
-      ],
-      nature: [
-        "Golden hour drone sweep across jagged granite peaks of Torres del Paine in Patagonia, dramatic orange clouds racing past snow-capped spires.",
-        "Crystal-clear turquoise glacial river rushing over smooth dark stones through a mossy beech forest in soft morning mist.",
-        "A majestic Andean condor soaring effortlessly above deep emerald valleys, sunlight glinting across its broad wings.",
-        "Turquoise icebergs calving slowly into a mirror-still glacial lagoon, gentle ripples spreading across reflections of snowy peaks.",
-        "A herd of wild guanacos running gracefully across windswept golden pampas grasslands under dramatic sunlit storm clouds.",
-        "Star-filled Milky Way arching vividly over silent snow-covered Patagonian mountains at midnight, ultra-crisp 35mm cinema."
-      ]
+    // =========================================================================
+    // Visually Cohesive Episode Catalog (Style Bible + Subtitles + Branches)
+    // =========================================================================
+    const EPISODES = {
+      cyberpunk: {
+        code: "SEASON 1 · EPISODE 1",
+        shortCode: "S01 · E01",
+        title: "RAIN PROTOCOL",
+        genre: "Sci-Fi Noir · Neo-Tokyo 2099",
+        themeClass: "",
+        synopsis: "In rain-drenched Neo-Tokyo 2099, a silver-jacket courier races across elevated maglev corridors and glass tunnels carrying an encrypted neural core. Every scene renders live on 1× Blackwell GPU while the previous scene plays.",
+        styleBible: "consistent cyberpunk neo-Tokyo 2099 noir aesthetic, drenched midnight rain, cyan and amber neon reflections on wet surfaces, anamorphic 35mm cinema lens, moody film grain",
+        audioProfile: "cyberpunk",
+        branches: [
+          {
+            label: "⚡ Rooftop Drone Ambush",
+            subtitle: "Searchlights snap onto the rooftop—three interceptor drones closing fast.",
+            prompt: "The lone courier in a silver reflective jacket sprints across a rain-slicked neon skyscraper rooftop as three black surveillance drones sweep harsh white searchlights through the mist"
+          },
+          {
+            label: "🌊 Underwater Glass Tunnel",
+            subtitle: "Entering the Bay-4 sub-tunnel. No satellite lock beneath forty meters of water.",
+            prompt: "The courier on a sleek dark electric cyber-motorcycle accelerates through an illuminated underwater glass tunnel with glowing blue ocean ripples overhead and cyan guide lights"
+          },
+          {
+            label: "🍜 Neon Back-Alley Hideout",
+            subtitle: "Three minutes to decrypt the core before the grid sweep passes.",
+            prompt: "Inside a dimly lit neon ramen stall in a narrow rainy alley, steam rising beside a rain-streaked glass window while glowing holographic patrol banners drift past outside"
+          }
+        ],
+        scenes: [
+          {
+            subtitle: "2099. Sector 4. Rain never stops below the megastructure.",
+            prompt: "Wide establishing shot down a rain-soaked neon canyon of Neo-Tokyo 2099, holographic kanji drifting through midnight mist, cyan and warm amber puddles shimmering on black asphalt, anamorphic 35mm cinema."
+          },
+          {
+            subtitle: "A silver-jacket courier steps onto the wet platform carrying an encrypted core.",
+            prompt: "Medium tracking shot of a lone courier in a gleaming silver reflective jacket walking briskly across a rainy futuristic Neo-Tokyo transit platform clutching a glowing cyan data canister, moody noir lighting, 35mm film."
+          },
+          {
+            subtitle: "The Sector 4 maglev tears out of the storm—boarding window closes in ten seconds.",
+            prompt: "A sleek chrome elevated maglev express gliding at high speed past towering holographic billboards in torrential rain, sparks from wet magnetic rails, dramatic cyan and magenta neon bokeh, 35mm anamorphic film."
+          },
+          {
+            subtitle: "Inside car four. Facial-scan drones just entered from the rear.",
+            prompt: "Interior of a sleek rain-streaked futuristic Neo-Tokyo maglev train car at night, reflections of rushing neon skyscrapers sweeping across wet glass windows as small hovering red-eye security drones scan the aisle, 35mm cinema."
+          },
+          {
+            subtitle: "Bail out at Mid-Level 9. Dropping straight into the night market.",
+            prompt: "Dynamic low-angle street view of a crowded rain-drenched cyberpunk night market alley in Neo-Tokyo, glowing amber paper lanterns, steaming street food stalls, umbrellas bobbing beneath dense neon signage, 35mm film."
+          },
+          {
+            subtitle: "Encrypted ping from the contact—meet at the neon ramen bar behind the viaduct.",
+            prompt: "Intimate cinema shot looking through a rain-beaded glass window into a cozy glowing neon ramen bar at midnight, warm amber steam rising from bowls while futuristic flying traffic streaks past outside, 35mm film."
+          },
+          {
+            subtitle: "Grid lockdown triggered! Corporate searchlights lock onto the viaduct.",
+            prompt: "Dramatic upward shot of massive brutalist cyberpunk towers in pouring rain as sweeping white helicopter searchlights pierce thick cyan smog and illuminate cascading waterfalls from elevated highways, 35mm film."
+          },
+          {
+            subtitle: "Revving the electric bike—jumping the flooded canal overpass.",
+            prompt: "High-energy tracking shot of the silver-jacket courier on a sleek matte-black electric cyber-motorcycle leaning sharply around a wet glowing highway ramp, bright cyan tire spray and light trails on black asphalt, 35mm cinema."
+          },
+          {
+            subtitle: "Interceptor drones in hot pursuit through the vertical neon billboard trench.",
+            prompt: "Fast aerial chase shot weaving between giant glowing 3D holographic advertisements and steel skybridges in Neo-Tokyo rain while dark sleek security drones weave through neon mist, anamorphic 35mm cinema."
+          },
+          {
+            subtitle: "Dropping beneath the bay. No satellite thermal lock under forty meters of water.",
+            prompt: "Inside a breathtaking illuminated underwater glass highway tunnel beneath Neo-Tokyo bay, the electric motorcycle speeding past pulsing cyan strip lights while dark ocean currents and glowing jellyfish drift over the curved glass roof, 35mm film."
+          },
+          {
+            subtitle: "Emergency blast doors closing ahead—threading the narrow maintenance shaft.",
+            prompt: "Dramatic shot inside a massive industrial cyberpunk turbine corridor beneath the city, rotating amber warning beacons reflecting off wet steel catwalks and billowing steam clouds, cinematic dolly shot, 35mm film."
+          },
+          {
+            subtitle: "Ascending the exterior glass service lift above the rain cloud deck.",
+            prompt: "Vertical tracking shot rising rapidly along the rain-streaked glass exterior of a kilometer-tall futuristic spire, Neo-Tokyo's sprawling glowing neon grid receding far below beneath swirling clouds, 35mm anamorphic."
+          },
+          {
+            subtitle: "Rooftop relay spire reached. Aligning the orbital laser uplink.",
+            prompt: "Wind-whipped rain-soaked skyscraper rooftop high above Neo-Tokyo, a towering translucent antenna array igniting with a sharp beam of turquoise light shooting vertically into the storm clouds, 35mm cinema."
+          },
+          {
+            subtitle: "Data burst away—vertical laser beacons ignite across the entire bay.",
+            prompt: "Sweeping aerial drone shot soaring above Neo-Tokyo's cloud ceiling as dozens of vertical cyan and golden laser relays pierce dramatic twilight clouds over the sparkling futuristic bay, IMAX 35mm cinema."
+          },
+          {
+            subtitle: "Signal transmitted. First golden light breaks across the chrome skyline.",
+            prompt: "Serene golden sunrise breaking over gleaming wet chrome rooftops of Neo-Tokyo 2099 as midnight rain dissolves into luminous morning mist and seabirds glide past towering solar spires, cinematic episode finale, 35mm film."
+          }
+        ]
+      },
+      orbital: {
+        code: "SEASON 1 · EPISODE 2",
+        shortCode: "S01 · E02",
+        title: "EUROPA DEEP",
+        genre: "Deep Space · Jovian Subsurface Ocean",
+        themeClass: "theme-orbital",
+        synopsis: "A twin-beam research submersible breaches the fractured ice crust of Jupiter's moon Europa, descending into a pitch-black alien ocean lit only by hydrothermal vents and bioluminescent life.",
+        styleBible: "consistent IMAX hard sci-fi cinema aesthetic on Jupiter's ice moon Europa, deep sapphire and violet tones, crisp specular ice and water caustics, photorealistic 65mm film",
+        audioProfile: "orbital",
+        branches: [
+          {
+            label: "🌋 Thermal Vent Eruption",
+            subtitle: "Hull temperature spiking—superheated mineral plumes erupting dead ahead.",
+            prompt: "The white twin-beam deep-sea submersible glides beside towering dark hydrothermal chimneys erupting shimmering amber mineral clouds across Europa's pitch-black ocean floor"
+          },
+          {
+            label: "🦑 Bioluminescent Swarm",
+            subtitle: "Turn off the floodlights... the whole abyss is waking up.",
+            prompt: "Hundreds of translucent violet and turquoise bioluminescent alien jellyfish drifting gracefully around the white research submersible in Europa's deep subsurface ocean"
+          },
+          {
+            label: "🧊 Emergency Ice Ascent",
+            subtitle: "Thrusters at maximum—threading the crystalline ice cathedral back to orbit.",
+            prompt: "The white submersible ascending rapidly with bright twin beams through a towering sunlit cathedral of translucent blue crystalline ice caverns"
+          }
+        ],
+        scenes: [
+          {
+            subtitle: "Orbital insertion complete. Descending toward Europa's fractured south ridge.",
+            prompt: "Slow majestic IMAX descent over the fractured translucent blue ice plains of Jupiter's moon Europa, giant banded Jupiter glowing warmly on the pitch-black star-filled horizon, razor-sharp 65mm cinema."
+          },
+          {
+            subtitle: "Touchdown thrusters off. Fine cryogenic dust settles across the mirror-flat ice.",
+            prompt: "Wide cinema shot of a sleek white lander resting on jagged crystalline blue ice ridges on Europa, sparkling ice vapor drifting across dark starlight while massive striped Jupiter dominates the sky, 65mm film."
+          },
+          {
+            subtitle: "Cryo-rover deployed. Tracking the thermal fissure three kilometers east.",
+            prompt: "A sleek white autonomous cryo-rover with glowing cyan optical sensors rolling smoothly across translucent blue ice ridges on Europa, kicking up sparkling frost crystals in low gravity, IMAX 65mm."
+          },
+          {
+            subtitle: "Thermal bore complete—lowering the deep-sea probe into the glowing ice shaft.",
+            prompt: "Dramatic vertical shot looking down a luminous narrow bore-shaft carved through glowing turquoise glacier ice as a white cylindrical submersible descends on glowing guide cables, 65mm cinema."
+          },
+          {
+            subtitle: "Breach seal open. Entering the subsurface ocean—depth two thousand meters.",
+            prompt: "Underwater cinema shot inside Europa's vast dark subsurface ocean, a sleek white research submersible shining bright twin searchlight beams through drifting ice crystals and deep sapphire water, 65mm film."
+          },
+          {
+            subtitle: "Sonar returning massive silhouettes beneath the ice ceiling.",
+            prompt: "Submerged wide-angle view beneath a colossal jagged inverted landscape of hanging blue ice stalactites illuminated from below by a tiny white research submersible's twin beams, breathtaking scale, 65mm film."
+          },
+          {
+            subtitle: "Bio-signatures everywhere. Translucent drifters gather around the hull.",
+            prompt: "Translucent alien jellyfish-like creatures glowing electric violet and turquoise drifting gracefully around the white research submersible in Europa's deep dark ocean, crisp underwater caustics, IMAX 65mm."
+          },
+          {
+            subtitle: "Approaching the abyssal ridge—black smokers erupting across the seabed.",
+            prompt: "Deep ocean floor panorama of towering jagged volcanic hydrothermal chimneys venting shimmering amber and glowing cyan mineral plumes into freezing pitch-black water, lit by submersible spotlights, 65mm cinema."
+          },
+          {
+            subtitle: "Hull pressure warning! Vent shockwave shaking the benthic floor.",
+            prompt: "Dramatic close tracking shot of the white research submersible maneuvering smoothly away from a billowing luminous cloud of glowing hydrothermal sparks and swirling deep-sea currents, 65mm IMAX."
+          },
+          {
+            subtitle: "Sample locked. Ascending through the frozen cathedral toward the surface hatch.",
+            prompt: "The sleek white research submersible ascending rapidly upward through a towering sunlit cathedral of translucent crystalline blue ice caverns with refracted turquoise shafts, cinematic 65mm film."
+          },
+          {
+            subtitle: "Relay capsule launched into low Jovian orbit.",
+            prompt: "A silver data beacon rocket ascending cleanly from a glowing plume of ice vapor on Europa's frozen surface into crisp starlight against Jupiter's swirling golden cloud bands, 65mm film."
+          },
+          {
+            subtitle: "Telemetry uplink confirmed. Europa turns quietly beside the Great Red Spot.",
+            prompt: "Wide serene orbital cinema shot of the glowing pale-blue ice moon Europa rotating slowly beside Jupiter's massive swirling Great Red Spot in crisp starlight, majestic sci-fi finale, IMAX 65mm."
+          }
+        ]
+      },
+      nature: {
+        code: "SEASON 1 · EPISODE 3",
+        shortCode: "S01 · E03",
+        title: "LAST LIGHT",
+        genre: "Nature Cinema · Patagonia Wild",
+        themeClass: "theme-nature",
+        synopsis: "A continuous cinematic passage across Patagonia's Torres del Paine—from blazing golden-hour granite spires and turquoise glacial rivers to silent midnight skies beneath the Milky Way.",
+        styleBible: "consistent BBC Planet Earth / 65mm IMAX nature documentary cinema in Patagonia, crisp natural lighting, rich turquoise glaciers and warm golden granite, ultra-sharp natural color",
+        audioProfile: "nature",
+        branches: [
+          {
+            label: "🧊 Massive Glacier Calving",
+            subtitle: "A thousand-year wall of turquoise ice shears straight into the lagoon.",
+            prompt: "A massive wall of fractured turquoise glacier ice calving dramatically into a mirror-still Patagonian glacial lagoon, billowing mist and spreading turquoise ripples beneath snowy peaks"
+          },
+          {
+            label: "🦅 Condor Through Storm Break",
+            subtitle: "Riding forty-knot mountain thermals right along the granite ridge.",
+            prompt: "Close aerial tracking shot of a majestic Andean condor soaring effortlessly on mountain thermals past sunlit granite cliffs and racing dramatic storm clouds in Patagonia"
+          },
+          {
+            label: "🌌 Southern Aurora Midnight",
+            subtitle: "Temperatures drop below freezing as emerald ribbons ignite over the spires.",
+            prompt: "Vivid emerald and violet aurora borealis ribbons dancing across a crystal-clear star-filled night sky above snow-covered granite spires of Patagonia, reflected in a calm dark lake"
+          }
+        ],
+        scenes: [
+          {
+            subtitle: "51 degrees south. First golden light hits the granite towers of Torres del Paine.",
+            prompt: "Sweeping golden hour cinema drone shot gliding across jagged sunlit granite peaks of Torres del Paine in Patagonia, dramatic warm orange clouds racing past snow-capped spires, crisp 65mm nature documentary."
+          },
+          {
+            subtitle: "Morning mist lifts off the glacial valley as wind sweeps the alpine ridge.",
+            prompt: "Wide atmospheric panorama of mist curling slowly through deep emerald Patagonian mountain valleys bathed in warm rose dawn light, crisp snowfields gleaming above dark pine slopes, 65mm cinema."
+          },
+          {
+            subtitle: "Meltwater carves through ancient mossy beech forest toward the valley floor.",
+            prompt: "Low smooth tracking shot along a crystal-clear turquoise glacial river rushing over dark wet stones through a mossy Patagonian beech forest bathed in golden morning mist, 65mm cinema."
+          },
+          {
+            subtitle: "A cascading glacier waterfall plunges down sheer dark basalt cliffs.",
+            prompt: "Slow-motion aerial shot pulling back from a thunderous white mountain waterfall plunging into a foaming turquoise plunge pool surrounded by sunlit autumn lenga trees in Patagonia, 65mm film."
+          },
+          {
+            subtitle: "Three meters from wingtip to wingtip—an Andean condor claims the ridge.",
+            prompt: "A majestic Andean condor gliding effortlessly with outstretched wings above deep emerald Patagonian valleys, warm sunlight glinting across its feathers, sweeping aerial nature cinema, 65mm film."
+          },
+          {
+            subtitle: "The Grey Glacier stirs—sculpted blue ice drifting across mirror-still water.",
+            prompt: "Luminous turquoise icebergs floating slowly across a mirror-still Patagonian glacial lagoon, gentle ripples distorting razor-sharp reflections of snow-covered granite mountains, 65mm cinema."
+          },
+          {
+            subtitle: "A towering face of ancient glacial ice shears off with a thunderous plume.",
+            prompt: "Dramatic nature documentary shot of a gleaming fractured turquoise glacier wall calving into icy Patagonian water, towering white spray and concentric turquoise waves spreading outward, 65mm film."
+          },
+          {
+            subtitle: "Storm clouds roll across the golden steppe as wild guanacos outrun the squall.",
+            prompt: "A herd of wild guanacos running gracefully across windswept golden Patagonian pampas grasslands under dramatic sunlit purple and amber storm clouds at sunset, sweeping telephoto tracking shot, 65mm film."
+          },
+          {
+            subtitle: "Last alpenglow sets the granite needles ablaze in crimson and violet.",
+            prompt: "Breathtaking dusk time-lapse-style aerial glide toward vertical granite spires glowing deep crimson in final alpenglow while deep indigo twilight shadows fill the valley below, 65mm IMAX."
+          },
+          {
+            subtitle: "Midnight at the end of the world. The southern Milky Way rises in total silence.",
+            prompt: "Crystal-clear star-filled southern Milky Way arching vividly over silent snow-covered granite peaks of Torres del Paine reflected in a still dark mountain lagoon at midnight, majestic 65mm cinema finale."
+          }
+        ]
+      }
     };
 
+    // =========================================================================
+    // Procedural Web Audio Cinema Soundscape (Zero external assets / latency)
+    // =========================================================================
+    class CinemaAudioEngine {
+      constructor() {
+        this.ctx = null;
+        this.master = null;
+        this.nodes = [];
+        this.enabled = true;
+        this.activeProfile = null;
+      }
+      _ensureCtx() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return false;
+          this.ctx = new AC();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 0.0001;
+          this.master.connect(this.ctx.destination);
+        }
+        if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+        return true;
+      }
+      start(profile) {
+        this.activeProfile = profile;
+        if (!this.enabled || !this._ensureCtx()) return;
+        this.stopNodes();
+        const now = this.ctx.currentTime;
+
+        // Soft filtered ambient noise (rain / ocean / alpine wind)
+        const bufLen = this.ctx.sampleRate * 3;
+        const nBuf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+        const data = nBuf.getChannelData(0);
+        let lastOut = 0;
+        for (let i = 0; i < bufLen; i++) {
+          const white = Math.random() * 2 - 1;
+          data[i] = (lastOut + 0.03 * white) / 1.03;
+          lastOut = data[i];
+        }
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = nBuf;
+        noise.loop = true;
+        const nFilter = this.ctx.createBiquadFilter();
+        nFilter.type = profile === "cyberpunk" ? "bandpass" : "lowpass";
+        nFilter.frequency.value = profile === "cyberpunk" ? 950 : (profile === "orbital" ? 220 : 520);
+        nFilter.Q.value = profile === "cyberpunk" ? 0.6 : 0.9;
+        const nGain = this.ctx.createGain();
+        nGain.gain.value = profile === "cyberpunk" ? 0.16 : (profile === "orbital" ? 0.22 : 0.14);
+        noise.connect(nFilter).connect(nGain).connect(this.master);
+        noise.start(now);
+        this.nodes.push(noise, nFilter, nGain);
+
+        // Warm cinematic drone chord per episode
+        const freqs = profile === "cyberpunk"
+          ? [55.0, 82.41, 130.81, 196.0]    // A minor 9 noir pad
+          : (profile === "orbital"
+              ? [48.99, 73.42, 146.83, 220.0] // G suspended deep space
+              : [65.41, 98.00, 146.83, 196.0]); // C5 open pastoral fifth
+        const oscType = profile === "cyberpunk" ? "sawtooth" : "triangle";
+        const padFilter = this.ctx.createBiquadFilter();
+        padFilter.type = "lowpass";
+        padFilter.frequency.value = profile === "cyberpunk" ? 360 : 480;
+        const padGain = this.ctx.createGain();
+        padGain.gain.value = 0.055;
+        padFilter.connect(padGain).connect(this.master);
+        this.nodes.push(padFilter, padGain);
+
+        freqs.forEach((f, idx) => {
+          const osc = this.ctx.createOscillator();
+          osc.type = idx === 0 ? "sine" : oscType;
+          osc.frequency.value = f;
+          osc.detune.value = (idx % 2 === 0 ? -4 : 4);
+          osc.connect(padFilter);
+          osc.start(now);
+          this.nodes.push(osc);
+        });
+
+        this.master.gain.cancelScheduledValues(now);
+        this.master.gain.setTargetAtTime(0.45, now, 0.9);
+      }
+      sceneSwell() {
+        if (!this.enabled || !this.ctx || !this.master) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(this.activeProfile === "orbital" ? 329.6 : 220.0, now);
+        osc.frequency.exponentialRampToValueAtTime(110.0, now + 0.7);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.06, now + 0.12);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.75);
+        osc.connect(g).connect(this.master);
+        osc.start(now);
+        osc.stop(now + 0.8);
+      }
+      stopNodes() {
+        for (const n of this.nodes) {
+          try { if (n.stop) n.stop(); n.disconnect(); } catch (_) {}
+        }
+        this.nodes = [];
+      }
+      stop() {
+        if (this.ctx && this.master) {
+          const now = this.ctx.currentTime;
+          this.master.gain.cancelScheduledValues(now);
+          this.master.gain.setTargetAtTime(0.0001, now, 0.25);
+        }
+        setTimeout(() => this.stopNodes(), 450);
+      }
+      setEnabled(flag) {
+        this.enabled = flag;
+        if (!flag) {
+          this.stop();
+        } else if (running && this.activeProfile) {
+          this.start(this.activeProfile);
+        }
+      }
+    }
+    const audioEngine = new CinemaAudioEngine();
+
+    // =========================================================================
+    // Live Self-Rendering Episode State & Double-Buffered Preload Engine
+    // =========================================================================
+    let selectedEpKey = "cyberpunk";
     let running = false;
-    let sceneQueue = [];
-    let readyBuffer = []; // { scene, blobUrl, metrics }
-    let renderingPromise = null;
-    let activePlayer = 0; // 0 -> vid-a, 1 -> vid-b
+    let episodeRunId = 0;
+    let paused = false;
+    let subtitlesOn = true;
+    let sceneQueue = [];   // { id, prompt, subtitle, state, e2e, directed }
+    let readyBuffer = [];  // { scene, blobUrl, metrics }
+    let inFlightSlots = []; // FIFO slots: { scene, done, blobUrl, metrics, error }
+    let bufferWaiters = []; // Resolvers waiting for readyBuffer to become non-empty
+    let renderStartMs = 0;
+    let renderTimerIv = null;
+    let activePlayer = 0;  // 0 -> vid-a, 1 -> vid-b
+    let preloadedUrl = null;
     let rebuffers = 0;
     let playedScenes = 0;
     let sceneCounter = 0;
     let stopPlaybackResolve = null;
+    let rafId = null;
+    const MAX_INFLIGHT = 2;       // Overlaps network download of scene k+1 with GPU render of scene k+2!
+    const TARGET_AHEAD = 3;       // Maintain up to 2 ready + 1 rendering ahead (zero GPU idle gap)
 
+    const EPISODE_ORDER = ["cyberpunk", "orbital", "nature"];
+    let activeEpisodeCursor = 0; // index into current episode's scenes (never loops same episode!)
+
+    function nextUniqueEpisodeScene() {
+      const ep = EPISODES[selectedEpKey];
+      if (activeEpisodeCursor < ep.scenes.length) {
+        const sc = ep.scenes[activeEpisodeCursor++];
+        return {
+          id: ++sceneCounter,
+          epKey: selectedEpKey,
+          epCode: ep.shortCode,
+          prompt: sc.prompt,
+          subtitle: sc.subtitle,
+          state: "queued",
+          directed: false,
+          seed: Math.floor(Math.random() * 899999) + 100000
+        };
+      }
+      // Netflix-style auto-advance to the NEXT episode instead of repeating!
+      const curIdx = EPISODE_ORDER.indexOf(selectedEpKey);
+      const nextKey = EPISODE_ORDER[(curIdx + 1) % EPISODE_ORDER.length];
+      selectedEpKey = nextKey;
+      activeEpisodeCursor = 0;
+      const nextEp = EPISODES[nextKey];
+      document.getElementById("story-select").value = nextKey;
+      applyEpisodePreview(nextKey);
+      const sc = nextEp.scenes[activeEpisodeCursor++];
+      return {
+        id: ++sceneCounter,
+        epKey: nextKey,
+        epCode: nextEp.shortCode,
+        prompt: sc.prompt,
+        subtitle: `UP NEXT · ${nextEp.title} — ${sc.subtitle}`,
+        state: "queued",
+        directed: false,
+        seed: Math.floor(Math.random() * 899999) + 100000
+      };
+    }
     const vids = [document.getElementById("vid-a"), document.getElementById("vid-b")];
+    const heroOverlay = document.getElementById("hero-overlay");
+    const loadingOverlay = document.getElementById("loading-overlay");
+    const overlayTop = document.getElementById("overlay-top");
+    const overlayBottom = document.getElementById("overlay-bottom");
     const statusText = document.getElementById("status-text");
+    const liveDot = document.getElementById("live-dot");
     const bufferPill = document.getElementById("buffer-pill");
     const captionEl = document.getElementById("scene-caption");
-    const progressFill = document.getElementById("progress-fill");
+    const subKicker = document.getElementById("sub-kicker");
+    const subtitleBox = document.getElementById("subtitle-box");
     const queueList = document.getElementById("queue-list");
+    const epTimeline = document.getElementById("ep-timeline");
+    const gpuActivityVal = document.getElementById("gpu-activity-val");
+
+    function applyEpisodePreview(epKey) {
+      selectedEpKey = epKey;
+      const ep = EPISODES[epKey] || EPISODES.cyberpunk;
+      document.getElementById("story-select").value = epKey;
+      document.getElementById("hero-ep-code").textContent = ep.code;
+      document.getElementById("hero-title").textContent = ep.title;
+      document.getElementById("hero-synopsis").textContent = ep.synopsis;
+      heroOverlay.className = "hero-overlay" + (ep.themeClass ? " " + ep.themeClass : "") + (running ? " hidden" : "");
+
+      document.querySelectorAll(".ep-card").forEach(c => {
+        c.classList.toggle("selected", c.getAttribute("data-ep") === epKey);
+      });
+
+      // Populate Bandersnatch-style branch chips tailored to this episode
+      const chipsWrap = document.getElementById("branch-chips");
+      chipsWrap.innerHTML = "";
+      ep.branches.forEach(br => {
+        const b = document.createElement("button");
+        b.className = "branch-chip";
+        b.textContent = br.label;
+        b.addEventListener("click", () => {
+          queueViewerDirection(br.prompt, br.subtitle, br.label);
+          b.classList.add("queued-flash");
+          setTimeout(() => b.classList.remove("queued-flash"), 900);
+        });
+        chipsWrap.appendChild(b);
+      });
+    }
+
+    document.querySelectorAll(".ep-card").forEach(card => {
+      card.addEventListener("click", () => applyEpisodePreview(card.getAttribute("data-ep")));
+    });
+    document.getElementById("story-select").addEventListener("change", (e) => {
+      applyEpisodePreview(e.target.value);
+    });
+    applyEpisodePreview("cyberpunk");
+
+    function renderTimelineUI(activeProgressPct = 0) {
+      epTimeline.innerHTML = "";
+      const visible = sceneQueue.slice(0, Math.max(6, sceneQueue.length));
+      for (const item of visible) {
+        const seg = document.createElement("div");
+        seg.className = `tl-seg ${item.state}${item.directed ? " directed" : ""}`;
+        seg.title = `Scene ${item.id} (${item.state}${item.directed ? " · Viewer Twist" : ""})`;
+        if (item.state === "playing") {
+          const ph = document.createElement("div");
+          ph.className = "tl-playhead";
+          ph.id = "active-playhead";
+          ph.style.width = `${Math.min(100, Math.max(0, activeProgressPct))}%`;
+          seg.appendChild(ph);
+        }
+        epTimeline.appendChild(seg);
+      }
+      const playingItem = sceneQueue.find(s => s.state === "playing");
+      document.getElementById("tl-status-left").textContent = playingItem
+        ? `${EPISODES[selectedEpKey].shortCode} · Scene ${playingItem.id} of ${sceneQueue.length}`
+        : `${EPISODES[selectedEpKey].shortCode} · ${sceneQueue.length} scenes queued`;
+    }
 
     function renderQueueUI() {
-      bufferPill.textContent = `Buffer: ${readyBuffer.length} scene${readyBuffer.length === 1 ? "" : "s"} ahead`;
+      const ahead = readyBuffer.length;
+      bufferPill.textContent = `GPU Buffer: ${ahead} scene${ahead === 1 ? "" : "s"} ahead`;
+      bufferPill.style.borderColor = ahead > 0 ? "rgba(0, 230, 118, 0.45)" : "rgba(255, 255, 255, 0.14)";
+      document.getElementById("pipe-count").textContent = `${playedScenes} / ${sceneQueue.length}`;
+
       queueList.innerHTML = "";
-      for (const item of sceneQueue.slice(-8)) {
+      for (const item of sceneQueue.slice(-9)) {
         const div = document.createElement("div");
         div.className = `q-item ${item.state}`;
         const tag = document.createElement("div");
         tag.className = "q-tag";
-        tag.textContent = `${item.state} · Scene #${item.id}${item.e2e ? ` (${item.e2e}s)` : ""}`;
+        const left = document.createElement("span");
+        left.textContent = `${item.state} · Scene #${item.id}${item.e2e ? ` (${item.e2e}s)` : ""}${item.seed ? ` · seed ${item.seed}` : ""}`;
+        tag.appendChild(left);
+        if (item.directed) {
+          const badge = document.createElement("span");
+          badge.className = "q-badge-dir";
+          badge.textContent = "VIEWER TWIST";
+          tag.appendChild(badge);
+        }
         const body = document.createElement("div");
-        body.textContent = item.prompt;
+        body.textContent = item.subtitle || item.prompt;
         div.appendChild(tag);
         div.appendChild(body);
         queueList.appendChild(div);
       }
+      renderTimelineUI();
     }
 
     function updateTelemetry(m) {
@@ -899,85 +1851,244 @@
       document.getElementById("m-rebuf").textContent = `${rebuffers}`;
     }
 
-    function renderNextFromQueue() {
-      if (!running) return Promise.resolve();
-      if (renderingPromise) return renderingPromise;
-      if (readyBuffer.length >= 2) return Promise.resolve(); // keep up to 2 scenes pre-rendered ahead!
-      const next = sceneQueue.find(s => s.state === "queued");
-      if (!next) {
-        // Loop storyline cleanly so stream never runs dry
-        const story = STORIES[document.getElementById("story-select").value];
-        const nextPrompt = story[sceneCounter % story.length];
-        sceneQueue.push({ id: ++sceneCounter, prompt: nextPrompt, state: "queued" });
-        return renderNextFromQueue();
-      }
+    // Preload the next ready MP4 into the inactive <video> element for zero-stutter crossfade
+    function preloadStandbyVideo() {
+      if (!running || readyBuffer.length === 0) return;
+      const nextItem = readyBuffer[0];
+      const standby = vids[activePlayer ^ 1];
+      if (preloadedUrl === nextItem.blobUrl) return;
+      preloadedUrl = nextItem.blobUrl;
+      standby.src = nextItem.blobUrl;
+      standby.load();
+    }
 
-      next.state = "rendering";
-      renderQueueUI();
-      const res = document.getElementById("res-select").value;
-      const steps = parseInt(document.getElementById("steps-select").value, 10);
-
-      renderingPromise = (async () => {
-        try {
-          const resp = await fetch("/api/render_scene", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ prompt: next.prompt, resolution: res, num_steps: steps, seed: 42 + next.id })
-          });
-          if (!resp.ok) throw new Error(await resp.text());
-          const metricsHeader = resp.headers.get("X-Stream-Metrics");
-          const metrics = metricsHeader ? JSON.parse(metricsHeader) : {};
-          const blob = await resp.blob();
-          const url = URL.createObjectURL(blob);
-          if (!running) {
-            URL.revokeObjectURL(url);
-            return;
-          }
-          next.state = "ready";
-          next.e2e = metrics.e2e_s;
-          readyBuffer.push({ scene: next, blobUrl: url, metrics });
-          updateTelemetry(metrics);
-          renderQueueUI();
-        } catch (err) {
-          console.error(err);
-          next.state = "error";
-          statusText.textContent = "Render error: " + err.message;
-        } finally {
-          renderingPromise = null;
-          if (running && readyBuffer.length < 2) renderNextFromQueue();
+    function startRenderStopwatch(sceneId) {
+      stopRenderStopwatch();
+      renderStartMs = performance.now();
+      renderTimerIv = setInterval(() => {
+        const activeSlot = inFlightSlots.find(s => !s.done);
+        const sid = activeSlot ? activeSlot.scene.id : sceneId;
+        const s = ((performance.now() - renderStartMs) / 1000).toFixed(1);
+        const pipeNote = inFlightSlots.length > 1 ? ` (+1 pipelined)` : "";
+        gpuActivityVal.style.color = "var(--accent)";
+        gpuActivityVal.textContent = `Rendering Scene #${sid} (${s}s)${pipeNote}`;
+        if (playedScenes === 0 && loadingOverlay.classList.contains("visible")) {
+          document.getElementById("load-stage").textContent =
+            `Rendering Scene #${sid} live on Blackwell sm_120a... (${s}s)`;
         }
-      })();
-      return renderingPromise;
+      }, 100);
+    }
+    function stopRenderStopwatch(idleLabel = "Buffer Full (Ahead)") {
+      if (renderTimerIv) { clearInterval(renderTimerIv); renderTimerIv = null; }
+      gpuActivityVal.style.color = running ? "var(--good)" : "var(--muted)";
+      gpuActivityVal.textContent = running ? idleLabel : "Standby";
+    }
+
+    function notifyBufferWaiters() {
+      const waiters = bufferWaiters.splice(0, bufferWaiters.length);
+      waiters.forEach(fn => fn());
+    }
+
+    function waitForBufferItem() {
+      if (readyBuffer.length > 0 || !running) return Promise.resolve();
+      return new Promise(resolve => bufferWaiters.push(resolve));
+    }
+
+    function flushCompletedInFlight() {
+      while (inFlightSlots.length > 0 && inFlightSlots[0].done) {
+        const slot = inFlightSlots.shift();
+        if (!running) {
+          if (slot.blobUrl) URL.revokeObjectURL(slot.blobUrl);
+          continue;
+        }
+        if (slot.error) {
+          slot.scene.state = "error";
+          statusText.textContent = "Render error: " + slot.error.message;
+          document.getElementById("load-stage").textContent = "Render error: " + slot.error.message;
+        } else {
+          slot.scene.state = "ready";
+          slot.scene.e2e = slot.metrics.e2e_s;
+          readyBuffer.push({ scene: slot.scene, blobUrl: slot.blobUrl, metrics: slot.metrics });
+          updateTelemetry(slot.metrics);
+          preloadStandbyVideo();
+        }
+        renderQueueUI();
+        notifyBufferWaiters();
+      }
+      if (inFlightSlots.length === 0) {
+        stopRenderStopwatch(readyBuffer.length >= 2 ? `${readyBuffer.length} Scenes Buffered Ahead` : "Idle");
+      } else {
+        renderStartMs = performance.now();
+      }
+      if (running) renderNextFromQueue();
+    }
+
+    // 2-in-flight FIFO pipelined fetcher: eliminates GPU idle gaps during MP4 HTTP download!
+    function renderNextFromQueue() {
+      if (!running) return;
+      while (
+        running &&
+        inFlightSlots.length < MAX_INFLIGHT &&
+        (readyBuffer.length + inFlightSlots.length) < TARGET_AHEAD
+      ) {
+        let next = sceneQueue.find(s => s.state === "queued");
+        if (!next) {
+          next = nextUniqueEpisodeScene();
+          sceneQueue.push(next);
+        }
+
+        next.state = "rendering";
+        const slot = { scene: next, done: false, blobUrl: null, metrics: null, error: null };
+        inFlightSlots.push(slot);
+        if (inFlightSlots.length === 1) startRenderStopwatch(next.id);
+        renderQueueUI();
+
+        const res = document.getElementById("res-select").value;
+        const steps = parseInt(document.getElementById("steps-select").value, 10);
+
+        const myRunId = episodeRunId;
+        (async () => {
+          try {
+            const resp = await fetch("/api/render_scene", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                prompt: next.prompt,
+                resolution: res,
+                num_steps: steps,
+                seed: next.seed || (Math.floor(Math.random() * 899999) + 100000)
+              })
+            });
+            if (!resp.ok) throw new Error(await resp.text());
+            const metricsHeader = resp.headers.get("X-Stream-Metrics");
+            const metrics = metricsHeader ? JSON.parse(metricsHeader) : {};
+            const blob = await resp.blob();
+            if (myRunId !== episodeRunId || !running) return;
+            slot.blobUrl = URL.createObjectURL(blob);
+            slot.metrics = metrics;
+          } catch (err) {
+            if (myRunId !== episodeRunId) return;
+            console.error(err);
+            slot.error = err;
+          } finally {
+            slot.done = true;
+            if (myRunId === episodeRunId) flushCompletedInFlight();
+          }
+        })();
+      }
+    }
+
+    function queueViewerDirection(rawAction, customSubtitle = null, badgeLabel = null) {
+      const ep = EPISODES[selectedEpKey];
+      // Append the episode visual style bible so viewer-directed twists match the episode look!
+      const styledPrompt = `${rawAction.replace(/\.$/, "")}, ${ep.styleBible}.`;
+      const subText = customSubtitle || `Viewer Cut: "${rawAction}"`;
+      const entry = {
+        id: ++sceneCounter,
+        epKey: selectedEpKey,
+        epCode: ep.shortCode,
+        prompt: styledPrompt,
+        subtitle: subText,
+        state: "queued",
+        directed: true,
+        tagLabel: badgeLabel || "Custom",
+        seed: Math.floor(Math.random() * 899999) + 100000
+      };
+
+      // Trim any extra unplayed buffered scenes beyond 1 so the viewer twist airs as fast as possible
+      while (readyBuffer.length > 1) {
+        const dropped = readyBuffer.pop();
+        URL.revokeObjectURL(dropped.blobUrl);
+        dropped.scene.state = "done";
+      }
+      const idx = sceneQueue.findIndex(s => s.state === "queued");
+      if (idx === -1) sceneQueue.push(entry);
+      else sceneQueue.splice(idx, 0, entry);
+
+      document.getElementById("director-hint").textContent =
+        `Queued "${badgeLabel || rawAction.slice(0, 42)}" — rendering next on Blackwell GPU!`;
+      renderQueueUI();
+      if (running) renderNextFromQueue();
+    }
+
+    async function wakeGpuBeforeStream() {
+      const ep = EPISODES[selectedEpKey];
+      document.getElementById("load-ep-label").textContent = `${ep.shortCode} · LIVE BLACKWELL RENDER`;
+      document.getElementById("load-title").textContent = ep.title;
+      loadingOverlay.classList.add("visible");
+
+      const t0 = performance.now();
+      const wakeIv = setInterval(() => {
+        const s = ((performance.now() - t0) / 1000).toFixed(1);
+        document.getElementById("load-stage").textContent =
+          `Waking dedicated 1× Blackwell GPU container... (${s}s)`;
+      }, 100);
+      try {
+        const resp = await fetch("/api/health");
+        clearInterval(wakeIv);
+        if (resp.ok) {
+          const h = await resp.json();
+          const wakeS = ((performance.now() - t0) / 1000).toFixed(1);
+          document.getElementById("gpu-badge").textContent =
+            `${h.gpu || "Blackwell sm_120a"} · ${wakeS > 2 ? `Cold wake ${wakeS}s` : "Warm"}`;
+        }
+      } catch (_) {
+        clearInterval(wakeIv);
+      }
     }
 
     async function playLoop() {
+      await wakeGpuBeforeStream();
+      if (!running) return;
+
+      // Kick off initial Scene 1 render
+      renderNextFromQueue();
+
       while (running) {
         if (readyBuffer.length === 0) {
           if (playedScenes > 0) {
             rebuffers++;
-            statusText.textContent = "Waiting for next scene on Blackwell sm_120a...";
-          } else {
-            statusText.textContent = "Rendering initial scene on Blackwell sm_120a...";
+            liveDot.classList.remove("good");
+            statusText.textContent = "Buffering next scene on Blackwell sm_120a...";
+            document.getElementById("m-rebuf").textContent = `${rebuffers}`;
           }
-          document.getElementById("m-rebuf").textContent = `${rebuffers}`;
-          await (renderingPromise || renderNextFromQueue());
+          renderNextFromQueue();
+          await waitForBufferItem();
           if (!running || readyBuffer.length === 0) break;
         }
 
         const item = readyBuffer.shift();
         playedScenes++;
         item.scene.state = "playing";
-        captionEl.textContent = `Scene #${item.scene.id}: ${item.scene.prompt}`;
-        statusText.textContent = `LIVE · Scene #${item.scene.id} (${item.metrics.geometry}, ${item.metrics.realtime_factor}× RT)`;
+
+        // Reveal live cinema HUD on first scene start
+        loadingOverlay.classList.remove("visible");
+        overlayTop.style.display = "flex";
+        overlayBottom.style.display = "flex";
+
+        const ep = EPISODES[item.scene.epKey || selectedEpKey];
+        if (item.scene.epKey && audioEngine.activeProfile !== ep.audioProfile) {
+          audioEngine.start(ep.audioProfile);
+        }
+        subKicker.textContent = `${item.scene.epCode || ep.shortCode} · SCENE ${item.scene.id}${item.scene.directed ? " · VIEWER DIRECTED" : ""}`;
+        captionEl.textContent = item.scene.subtitle || item.scene.prompt;
+        liveDot.classList.add("good");
+        statusText.textContent = `LIVE · Scene ${item.scene.id} · ${item.metrics.realtime_factor || "1.4"}× RT (${item.metrics.e2e_s || "—"}s render)`;
         renderQueueUI();
 
-        // Kick off GPU rendering of Scene k+1 IMMEDIATELY while Scene k plays!
+        // Immediately start rendering Scene k+1 on GPU while Scene k plays!
         renderNextFromQueue();
 
+        // Swap to preloaded standby video with seamless crossfade
         const nextIdx = activePlayer ^ 1;
         const vid = vids[nextIdx];
         const prev = vids[activePlayer];
-        vid.src = item.blobUrl;
+        if (preloadedUrl !== item.blobUrl) {
+          vid.src = item.blobUrl;
+        }
+        preloadedUrl = null;
+        vid.currentTime = 0;
+
         try {
           await vid.play();
         } catch (e) {
@@ -985,87 +2096,198 @@
           URL.revokeObjectURL(item.blobUrl);
           break;
         }
-        vid.classList.add("active");
-        prev.classList.remove("active");
-        activePlayer = nextIdx;
+        if (playedScenes > 1) audioEngine.sceneSwell();
 
+        // Crossfade over previous frame (zero black flash!)
+        prev.classList.remove("active");
+        prev.classList.add("under");
+        vid.classList.remove("under");
+        vid.classList.add("active");
+        activePlayer = nextIdx;
+        setTimeout(() => {
+          prev.classList.remove("under");
+          try { prev.pause(); } catch (_) {}
+          preloadStandbyVideo();
+        }, 300);
+
+        // Smooth 60fps playhead + early crossfade handoff 0.22s before end when next clip is ready
         await new Promise((resolve) => {
-          const cleanup = () => {
-            vid.removeEventListener("timeupdate", onTime);
-            vid.removeEventListener("ended", onEnd);
+          let resolved = false;
+          const finish = () => {
+            if (resolved) return;
+            resolved = true;
+            if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+            vid.removeEventListener("ended", finish);
             stopPlaybackResolve = null;
+            resolve();
           };
-          const onTime = () => {
-            if (vid.duration > 0) {
-              progressFill.style.width = `${(vid.currentTime / vid.duration) * 100}%`;
+          const tick = () => {
+            if (!running || resolved) return;
+            const dur = vid.duration || item.metrics.clip_duration_s || 3.81;
+            const cur = vid.currentTime || 0;
+            const pct = Math.min(100, (cur / dur) * 100);
+            const ph = document.getElementById("active-playhead");
+            if (ph) ph.style.width = `${pct}%`;
+            document.getElementById("tl-status-right").textContent = `${cur.toFixed(1)}s / ${dur.toFixed(1)}s`;
+
+            // Preload standby as soon as Scene k+1 lands in buffer
+            if (readyBuffer.length > 0 && !preloadedUrl) preloadStandbyVideo();
+
+            // Seamless early handoff when next scene is already buffered & preloaded
+            if (dur > 0.6 && (dur - cur) <= 0.22 && readyBuffer.length > 0 && !paused) {
+              finish();
+              return;
             }
+            rafId = requestAnimationFrame(tick);
           };
-          const onEnd = () => {
-            cleanup();
-            resolve();
-          };
-          stopPlaybackResolve = () => {
-            cleanup();
-            resolve();
-          };
-          vid.addEventListener("timeupdate", onTime);
-          vid.addEventListener("ended", onEnd);
+          stopPlaybackResolve = finish;
+          vid.addEventListener("ended", finish);
+          rafId = requestAnimationFrame(tick);
         });
 
         item.scene.state = "done";
-        URL.revokeObjectURL(item.blobUrl);
+        const urlToRevoke = item.blobUrl;
+        setTimeout(() => URL.revokeObjectURL(urlToRevoke), 450);
         renderQueueUI();
       }
     }
 
-    document.getElementById("btn-start").addEventListener("click", () => {
+    function startEpisode() {
       if (running) return;
+      episodeRunId++;
       running = true;
+      paused = false;
       rebuffers = 0;
       playedScenes = 0;
       sceneCounter = 0;
+      preloadedUrl = null;
       sceneQueue = [];
       readyBuffer.forEach(item => URL.revokeObjectURL(item.blobUrl));
       readyBuffer = [];
-      const story = STORIES[document.getElementById("story-select").value];
-      for (const p of story) {
-        sceneQueue.push({ id: ++sceneCounter, prompt: p, state: "queued" });
+      inFlightSlots = [];
+      notifyBufferWaiters();
+
+      const ep = EPISODES[selectedEpKey];
+      activeEpisodeCursor = ep.scenes.length;
+      for (const sc of ep.scenes) {
+        sceneQueue.push({
+          id: ++sceneCounter,
+          epKey: selectedEpKey,
+          epCode: ep.shortCode,
+          prompt: sc.prompt,
+          subtitle: sc.subtitle,
+          state: "queued",
+          directed: false,
+          seed: Math.floor(Math.random() * 899999) + 100000
+        });
       }
+
+      heroOverlay.classList.add("hidden");
       document.getElementById("btn-start").style.display = "none";
+      document.getElementById("btn-pause").style.display = "inline-block";
+      document.getElementById("btn-pause").textContent = "Pause";
       document.getElementById("btn-stop").style.display = "inline-block";
       document.getElementById("m-rebuf").textContent = "0";
+
+      audioEngine.start(ep.audioProfile);
       renderQueueUI();
       playLoop();
-    });
+    }
 
-    document.getElementById("btn-stop").addEventListener("click", () => {
+    function stopEpisode() {
+      episodeRunId++;
       running = false;
-      vids.forEach(v => { v.pause(); v.classList.remove("active"); });
+      paused = false;
+      stopRenderStopwatch();
+      audioEngine.stop();
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+      vids.forEach(v => {
+        v.pause();
+        v.classList.remove("active", "under");
+        v.removeAttribute("src");
+        v.load();
+      });
       if (stopPlaybackResolve) stopPlaybackResolve();
       readyBuffer.forEach(item => URL.revokeObjectURL(item.blobUrl));
       readyBuffer = [];
-      statusText.textContent = "Stopped";
+      inFlightSlots = [];
+      notifyBufferWaiters();
+      preloadedUrl = null;
+      loadingOverlay.classList.remove("visible");
+      overlayTop.style.display = "none";
+      overlayBottom.style.display = "none";
+      heroOverlay.classList.remove("hidden");
       document.getElementById("btn-start").style.display = "inline-block";
+      document.getElementById("btn-pause").style.display = "none";
       document.getElementById("btn-stop").style.display = "none";
       renderQueueUI();
-    });
+    }
 
-    document.getElementById("btn-steer").addEventListener("click", () => {
+    function togglePause() {
+      if (!running) return;
+      const vid = vids[activePlayer];
+      paused = !paused;
+      if (paused) {
+        vid.pause();
+        document.getElementById("btn-pause").textContent = "Resume";
+      } else {
+        vid.play().catch(() => {});
+        document.getElementById("btn-pause").textContent = "Pause";
+      }
+    }
+
+    document.getElementById("btn-hero-play").addEventListener("click", startEpisode);
+    document.getElementById("btn-start").addEventListener("click", startEpisode);
+    document.getElementById("btn-stop").addEventListener("click", stopEpisode);
+    document.getElementById("btn-pause").addEventListener("click", togglePause);
+    document.getElementById("btn-hero-race").addEventListener("click", () => setTab("compare"));
+
+    function submitSteerInput() {
       const inp = document.getElementById("steer-input");
       const text = inp.value.trim();
       if (!text) return;
-      // Insert right at the front of queued scenes so viewer sees their steering NEXT!
-      const idx = sceneQueue.findIndex(s => s.state === "queued");
-      const entry = { id: ++sceneCounter, prompt: text, state: "queued" };
-      if (idx === -1) sceneQueue.push(entry);
-      else sceneQueue.splice(idx, 0, entry);
+      queueViewerDirection(text);
       inp.value = "";
-      renderQueueUI();
-      if (running) renderNextFromQueue();
+    }
+    document.getElementById("btn-steer").addEventListener("click", submitSteerInput);
+    document.getElementById("steer-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); submitSteerInput(); }
+    });
+
+    // Header Utility Controls + Cinema Keyboard Shortcuts
+    document.getElementById("btn-audio").addEventListener("click", (e) => {
+      const next = !audioEngine.enabled;
+      audioEngine.setEnabled(next);
+      e.target.textContent = next ? "Score: On" : "Score: Off";
+      e.target.classList.toggle("on", next);
+    });
+    document.getElementById("btn-cc").addEventListener("click", (e) => {
+      subtitlesOn = !subtitlesOn;
+      subtitleBox.classList.toggle("hidden", !subtitlesOn);
+      e.target.textContent = subtitlesOn ? "CC: On" : "CC: Off";
+      e.target.classList.toggle("on", subtitlesOn);
+    });
+    document.getElementById("btn-cinema").addEventListener("click", (e) => {
+      const mainEl = document.getElementById("view-stream");
+      const on = mainEl.classList.toggle("cinema-mode");
+      e.target.textContent = on ? "Show Telemetry" : "Cinema View";
+      e.target.classList.toggle("on", on);
+    });
+    document.getElementById("btn-fullscreen").addEventListener("click", () => {
+      const vp = document.getElementById("viewport");
+      if (!document.fullscreenElement) vp.requestFullscreen?.().catch(() => {});
+      else document.exitFullscreen?.().catch(() => {});
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
+      if (e.code === "Space" && running) { e.preventDefault(); togglePause(); }
+      else if (e.key === "f" || e.key === "F") document.getElementById("btn-fullscreen").click();
+      else if (e.key === "m" || e.key === "M") document.getElementById("btn-audio").click();
+      else if (e.key === "c" || e.key === "C") document.getElementById("btn-cc").click();
     });
 
     // =========================================================================
-    // Tab Switching + Live Side-by-Side Race (Open-VSQA vs Dense FA2)
+    // Tab Switching + Live Side-by-Side Race (Open-VSQA vs SOTA Baselines)
     // =========================================================================
     const tabStream = document.getElementById("tab-stream");
     const tabCompare = document.getElementById("tab-compare");
@@ -1118,28 +2340,10 @@
       }
     };
 
-    // Verified RTX-PRO-6000 benchmark previews (shown before a live race, replaced by live GPU timing)
-    const MEASURED_VSQA = {
-      "480p_4": 2.73,
-      "480p_3": 2.09,
-      "720p_4": 9.63,
-      "720p_3": 7.31,
-    };
-    const MEASURED_SPARSE_BF16 = {
-      "480p_4": 5.48,
-      "720p_3": 15.27,
-    };
-    const MEASURED_DENSE = {
-      "480p_4": 11.41,
-      "480p_3": 8.66,
-      "720p_4": 73.40,
-      "720p_3": 55.05,
-    };
-    // Verified 480p steady-state (RTX-PRO-6000) + JetDiffusion Table 8 published 720p 3-step ref (27.33s on RTX 5090)
-    const PUBLISHED_TURBO = {
-      "480p_4": 13.75,
-      "720p_3": 27.33,
-    };
+    const MEASURED_VSQA = { "480p_4": 2.71, "480p_3": 2.09, "720p_4": 9.63, "720p_3": 7.31 };
+    const MEASURED_SPARSE_BF16 = { "480p_4": 5.51, "720p_3": 15.27 };
+    const MEASURED_DENSE = { "480p_4": 11.41, "480p_3": 8.66, "720p_4": 73.40, "720p_3": 55.05 };
+    const PUBLISHED_TURBO = { "480p_4": 13.75, "720p_3": 27.33 };
 
     let raceActive = false;
     let cmpUrls = { vsqa: null, dense: null };
@@ -1147,7 +2351,7 @@
 
     function getPublishedRefs(res, steps) {
       const clipDur = res === "720p" ? 4.81 : 3.81;
-      const jetS = 11.64; // Published arXiv:2611.33268 (720p 3-step, RTX 5090 170 SMs, closed)
+      const jetS = 11.64;
       const jetSub = (res === "720p" && steps === 3)
         ? "Published RTX 5090 (170 SMs) · 720p 3-step direct match (arXiv:2611.33268 · closed)"
         : (res === "720p"
@@ -1188,21 +2392,11 @@
 
       const oppPreview = (opp === "dense_fa2")
         ? MEASURED_DENSE[key]
-        : (opp === "sparse_bf16"
-            ? (MEASURED_SPARSE_BF16[key] || null)
-            : (PUBLISHED_TURBO[key] || null));
+        : (opp === "sparse_bf16" ? (MEASURED_SPARSE_BF16[key] || null) : (PUBLISHED_TURBO[key] || null));
 
       const vsqaS = (ph === "idle") ? MEASURED_VSQA[key] : paceState.vsqaS;
       const oppS = (ph === "idle") ? oppPreview : paceState.oppS;
-
-      const maxScale = Math.max(
-        clipDur * 2.2,
-        vsqaS || 0,
-        oppS || 0,
-        jetS,
-        lwS
-      ) * 1.08;
-
+      const maxScale = Math.max(clipDur * 2.2, vsqaS || 0, oppS || 0, jetS, lwS) * 1.08;
       const pct = (val) => (val == null || val <= 0) ? 0 : Math.min(100, Math.max(0.8, (val / maxScale) * 100));
       const fmtRt = (val) => (val != null && val >= 0.05) ? `${val.toFixed(2)}s · ${(clipDur / val).toFixed(2)}× RT` : "Starting...";
       const rtPct = Math.min(96, (clipDur / maxScale) * 100);
@@ -1213,7 +2407,6 @@
         document.getElementById(id).style.left = `${rtPct}%`;
       });
 
-      // Row 1: Open-VSQA v6 (Ours)
       if (ph === "waking") {
         document.getElementById("pace-bar-vsqa").style.width = "0%";
         document.getElementById("pace-tag-vsqa").textContent = "WAKING GPU";
@@ -1228,7 +2421,6 @@
         document.getElementById("pace-val-vsqa").textContent = "Starting...";
       }
 
-      // Row 2: Selected Right-Pane Opponent
       if (ph === "waking" || ph === "vsqa") {
         document.getElementById("pace-bar-opp").style.width = "0%";
         document.getElementById("pace-tag-opp").textContent = "QUEUED";
@@ -1248,7 +2440,6 @@
         document.getElementById("pace-val-opp").textContent = paceState.oppLive ? "Starting..." : "Press Run Live Race";
       }
 
-      // Row 3: JetDiffusion (Closed Paper SOTA)
       document.getElementById("pace-jet-sub").textContent = jetSub;
       document.getElementById("pace-bar-jet").style.width = `${pct(jetS)}%`;
       const refVsqa = (vsqaS != null && vsqaS >= 0.05) ? vsqaS : MEASURED_VSQA[key];
@@ -1257,7 +2448,6 @@
         : " (720p 3-step ref)";
       document.getElementById("pace-val-jet").textContent = `${jetS.toFixed(2)}s${jetSuffix}`;
 
-      // Row 4: LightWan2.2-A14B (Published Open Reference)
       document.getElementById("pace-lw-sub").textContent = lwSub;
       document.getElementById("pace-bar-lw").style.width = `${pct(lwS)}%`;
       document.getElementById("pace-val-lw").textContent = `${lwS.toFixed(2)}s`;
@@ -1285,13 +2475,8 @@
       const iv = setInterval(() => {
         const elapsed = (performance.now() - t0) / 1000;
         timerEl.textContent = `${elapsed.toFixed(2)}s`;
-        if (side === "vsqa") {
-          paceState.vsqaS = elapsed;
-          paceState.vsqaLive = true;
-        } else {
-          paceState.oppS = elapsed;
-          paceState.oppLive = true;
-        }
+        if (side === "vsqa") { paceState.vsqaS = elapsed; paceState.vsqaLive = true; }
+        else { paceState.oppS = elapsed; paceState.oppLive = true; }
         renderPaceBars();
       }, 50);
 
@@ -1310,13 +2495,8 @@
         if (cmpUrls[side]) URL.revokeObjectURL(cmpUrls[side]);
         cmpUrls[side] = URL.createObjectURL(blob);
 
-        if (side === "vsqa") {
-          paceState.vsqaS = m.e2e_s;
-          paceState.vsqaLive = true;
-        } else {
-          paceState.oppS = m.e2e_s;
-          paceState.oppLive = true;
-        }
+        if (side === "vsqa") { paceState.vsqaS = m.e2e_s; paceState.vsqaLive = true; }
+        else { paceState.oppS = m.e2e_s; paceState.oppLive = true; }
         renderPaceBars();
 
         timerEl.textContent = `${m.e2e_s}s`;
@@ -1344,24 +2524,19 @@
     function syncReplayBoth() {
       const v1 = document.getElementById("cmp-vid-vsqa");
       const v2 = document.getElementById("cmp-vid-dense");
-      v1.currentTime = 0;
-      v2.currentTime = 0;
-      v1.play().catch(() => {});
-      v2.play().catch(() => {});
+      v1.currentTime = 0; v2.currentTime = 0;
+      v1.play().catch(() => {}); v2.play().catch(() => {});
       document.getElementById("btn-sync-toggle").textContent = "Pause Both";
     }
-
     document.getElementById("btn-sync-replay").addEventListener("click", syncReplayBoth);
     document.getElementById("btn-sync-toggle").addEventListener("click", () => {
       const v1 = document.getElementById("cmp-vid-vsqa");
       const v2 = document.getElementById("cmp-vid-dense");
       if (v1.paused) {
-        v1.play().catch(() => {});
-        v2.play().catch(() => {});
+        v1.play().catch(() => {}); v2.play().catch(() => {});
         document.getElementById("btn-sync-toggle").textContent = "Pause Both";
       } else {
-        v1.pause();
-        v2.pause();
+        v1.pause(); v2.pause();
         document.getElementById("btn-sync-toggle").textContent = "Play Both";
       }
     });
@@ -1378,26 +2553,19 @@
       const oppMeta = OPPONENT_META[opponent] || OPPONENT_META.sparse_bf16;
       updateOpponentLabels();
 
-      // Reset both panes cleanly
       const tV = document.getElementById("t-vsqa");
       const tD = document.getElementById("t-dense");
       const phV = document.getElementById("ph-vsqa");
       const phD = document.getElementById("ph-dense");
       const vidV = document.getElementById("cmp-vid-vsqa");
       const vidD = document.getElementById("cmp-vid-dense");
-      vidV.style.display = "none";
-      vidD.style.display = "none";
-      phV.style.display = "block";
-      phD.style.display = "block";
-      tV.textContent = "Waking GPU...";
-      tV.className = "timer-pill";
-      tD.textContent = "Queued...";
-      tD.className = "timer-pill";
+      vidV.style.display = "none"; vidD.style.display = "none";
+      phV.style.display = "block"; phD.style.display = "block";
+      tV.textContent = "Waking GPU..."; tV.className = "timer-pill";
+      tD.textContent = "Queued..."; tD.className = "timer-pill";
       phV.innerHTML = `<div class="spinner"></div><div>Waking serverless <b>1× RTX-PRO-6000 Blackwell</b> container (~28s if asleep, ~0.1s if warm) before starting the race stopwatch...</div>`;
       phD.innerHTML = `Waiting for GPU warm-up &amp; Open-VSQA v7 to finish first so <b>${oppMeta.shortName}</b> gets <b>100% exclusive GPU timing</b>...`;
-      ["cv", "cd"].forEach(p => {
-        ["e2e", "dit", "vae", "rt"].forEach(k => document.getElementById(`${p}-${k}`).textContent = "—");
-      });
+      ["cv", "cd"].forEach(p => ["e2e", "dit", "vae", "rt"].forEach(k => document.getElementById(`${p}-${k}`).textContent = "—"));
 
       paceState = { phase: "waking", vsqaS: null, vsqaLive: false, oppS: null, oppLive: false };
       renderPaceBars();
@@ -1412,21 +2580,17 @@
       const spPct = Math.round(baseReq.sparsity * 100);
 
       try {
-        // 0. Ensure GPU container is awake BEFORE starting the live stopwatch!
         const tWake0 = performance.now();
         const healthResp = await fetch("/api/health");
         if (!healthResp.ok) throw new Error("GPU container failed to wake up");
         const health = await healthResp.json();
         const wakeS = (performance.now() - tWake0) / 1000;
         const wakeNote = wakeS > 2.0
-          ? `Cold start wake: ${wakeS.toFixed(1)}s (container startup ${health.startup_s}s) — excluded from race timers`
-          : `GPU already warm (${(wakeS * 1000).toFixed(0)}ms ping)`;
+          ? `Cold wake: ${wakeS.toFixed(1)}s (excluded from timers)`
+          : `GPU warm (${(wakeS * 1000).toFixed(0)}ms ping)`;
         document.getElementById("gpu-badge").textContent = `${health.gpu} · ${wakeNote}`;
 
-        // 1. Run Open-VSQA v7 first -> starts playing immediately while opponent renders!
-        paceState.phase = "vsqa";
-        paceState.vsqaLive = true;
-        renderPaceBars();
+        paceState.phase = "vsqa"; paceState.vsqaLive = true; renderPaceBars();
         const mVsqa = await runSingleSide(
           "vsqa",
           `Open-VSQA v7 sm_120a (${spPct}% sparse NVFP4)`,
@@ -1434,36 +2598,26 @@
           tV, phV, vidV, "cv"
         );
 
-        // 1.5. If racing TurboDiffusion-14B for the first time on this container, lazy-load its 26.6 GiB
-        // weights + pre-compile Triton SLA kernels BEFORE starting its stopwatch so disk/JIT isn't timed!
         if (opponent === "turbodiffusion" && !health.turbo_loaded) {
-          paceState.phase = "prep_opp";
-          renderPaceBars();
+          paceState.phase = "prep_opp"; renderPaceBars();
           tD.textContent = "Loading 14B...";
           phD.innerHTML = `<div class="spinner"></div><div>One-time loading <b>TurboWan2.1-14B</b> (26.6 GiB) &amp; pre-compiling Triton SLA kernels before starting its inference timer...</div>`;
           const prepResp = await fetch("/api/prepare_turbo", { method: "POST" });
           if (!prepResp.ok) throw new Error("Failed to load TurboDiffusion-14B weights");
         }
 
-        // 2. Run selected live opponent on the exact same GPU, prompt, and seed
-        paceState.phase = "opp";
-        paceState.oppLive = true;
-        renderPaceBars();
+        paceState.phase = "opp"; paceState.oppLive = true; renderPaceBars();
         const oppLabel = opponent === "turbodiffusion"
           ? `TurboDiffusion-14B (Official SLA + rCM · ${spPct}% sparse)`
-          : (opponent === "sparse_bf16"
-              ? `${oppMeta.shortName} (${spPct}% sparse Triton BF16)`
-              : oppMeta.shortName);
+          : (opponent === "sparse_bf16" ? `${oppMeta.shortName} (${spPct}% sparse Triton BF16)` : oppMeta.shortName);
         const mOpp = await runSingleSide(
           "dense",
           oppLabel,
           { ...baseReq, attn_mode: opponent, use_dense_attn: opponent === "dense_fa2" },
           tD, phD, vidD, "cd"
         );
-        paceState.phase = "done";
-        renderPaceBars();
+        paceState.phase = "done"; renderPaceBars();
 
-        // 3. Synchronize both videos to t = 0.00 and show speedup banner!
         syncReplayBoth();
         const spdE2e = (mOpp.e2e_s / mVsqa.e2e_s).toFixed(2);
         const spdDit = (mOpp.dit_total_s / mVsqa.dit_total_s).toFixed(2);

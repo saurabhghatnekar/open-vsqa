@@ -24,6 +24,25 @@
 
 namespace open_vsqa {
 
+static inline void check_sm120_device() {
+    int dev_idx = 0;
+    TORCH_CHECK(cudaGetDevice(&dev_idx) == cudaSuccess, "Failed to query active CUDA device");
+    thread_local int cached_dev = -1;
+    if (cached_dev == dev_idx) return;
+    int major = 0, minor = 0;
+    TORCH_CHECK(
+        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev_idx) == cudaSuccess &&
+        cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev_idx) == cudaSuccess,
+        "Failed to query CUDA compute capability for device ", dev_idx
+    );
+    TORCH_CHECK(
+        major == 12 && minor == 0,
+        "open_vsqa sm_120a kernels require a Blackwell sm_120 GPU (e.g., RTX 5090 / RTX PRO 6000), got sm_",
+        major, minor
+    );
+    cached_dev = dev_idx;
+}
+
 __device__ __forceinline__ uint8_t f32x2_to_e2m1x2(float lo, float hi) {
     return static_cast<uint8_t>(
         __nv_cvt_float2_to_fp4x2(make_float2(lo, hi), __NV_E2M1, cudaRoundNearest)
@@ -1298,6 +1317,7 @@ std::vector<torch::Tensor> fused_pool_quant_qk_pair(torch::Tensor q_cube, torch:
                 "q_cube and k_cube must be bfloat16");
     TORCH_CHECK(q_cube.size(3) == 128, "fused_pool_quant_qk_pair requires head_dim == 128");
     const c10::cuda::CUDAGuard device_guard(q_cube.device());
+    check_sm120_device();
     q_cube = q_cube.contiguous();
     k_cube = k_cube.contiguous();
     int bh = q_cube.size(0), num_cubes = q_cube.size(1), cube_size = q_cube.size(2);
@@ -1333,6 +1353,7 @@ std::vector<torch::Tensor> quant_transpose_v_nvfp4(torch::Tensor v_cube) {
     TORCH_CHECK(v_cube.size(2) > 0 && (v_cube.size(2) % 64) == 0,
                 "v_cube cube_size must be a positive multiple of 64");
     const c10::cuda::CUDAGuard device_guard(v_cube.device());
+    check_sm120_device();
     v_cube = v_cube.contiguous();
     int bh = v_cube.size(0), num_cubes = v_cube.size(1), cube_size = v_cube.size(2);
     int chunks_per_cube = cube_size / 64;
@@ -1364,6 +1385,7 @@ torch::Tensor vsqa_fine_nvfp4_variant(
                 v_fp4.is_cuda() && v_sf.is_cuda() && topk_idx.is_cuda(),
                 "All inputs to vsqa_fine_nvfp4_variant must be CUDA tensors");
     const c10::cuda::CUDAGuard device_guard(q_fp4.device());
+    check_sm120_device();
     int bh = q_fp4.size(0), num_cubes = q_fp4.size(1), cube_size = q_fp4.size(2);
     int topk = topk_idx.size(2);
     auto out = torch::empty({bh, num_cubes, cube_size, 128}, q_fp4.options().dtype(torch::kBFloat16));
@@ -1428,6 +1450,7 @@ torch::Tensor vsqa_v6_sla_128x64(
 ) {
     TORCH_CHECK(q_fp4.is_cuda(), "q_fp4 must be a CUDA tensor");
     const c10::cuda::CUDAGuard device_guard(q_fp4.device());
+    check_sm120_device();
     int bh = topk_idx.size(0);
     int num_q128 = topk_idx.size(1);
     int topk_k64 = topk_idx.size(2);
@@ -1469,6 +1492,7 @@ std::vector<torch::Tensor> vsqa_v7_sla_128x64_quant_nvfp4_variant(
 ) {
     TORCH_CHECK(q_fp4.is_cuda(), "q_fp4 must be a CUDA tensor");
     const c10::cuda::CUDAGuard device_guard(q_fp4.device());
+    check_sm120_device();
     int bh = topk_idx.size(0);
     int num_q128 = topk_idx.size(1);
     int topk_k64 = topk_idx.size(2);
@@ -1988,7 +2012,8 @@ vsqa_universal_nvfp4_kernel(
 
     __shared__ KVStageUniv<D_HEAD> stages[NUM_STAGES];
     auto issue_load = [&](int step, int stage_idx) {
-        const int k_id = (sel_ptr != nullptr) ? sel_ptr[step] : step;
+        const int raw_id = (sel_ptr != nullptr) ? sel_ptr[step] : step;
+        const int k_id = (static_cast<uint32_t>(raw_id) < static_cast<uint32_t>(num_k64)) ? raw_id : 0;
         const int64_t k_base_chunk = bh_k_base + k_id;
         load_kv_stage_async_univ<D_HEAD>(
             stages[stage_idx],
@@ -2068,10 +2093,11 @@ vsqa_universal_nvfp4_kernel(
             }
         }
 
-        // 1b. Exact causal + seqlen_k boundary mask ONLY on boundary/diagonal tiles (zero cost on interior!)
-        const int k_id = (sel_ptr != nullptr) ? sel_ptr[step] : step;
-        const int k_start = k_id * 64;
-        const bool need_mask = (k_start + 64 > seqlen_k) || (IS_CAUSAL && (k_start + 63 > q_start + causal_offset));
+        // 1b. Exact causal + seqlen_k + OOB topk_idx boundary mask ONLY on boundary/diagonal/OOB tiles
+        const int raw_k_id = (sel_ptr != nullptr) ? sel_ptr[step] : step;
+        const bool k_oob = (static_cast<uint32_t>(raw_k_id) >= static_cast<uint32_t>(num_k64));
+        const int k_start = k_oob ? seqlen_k : (raw_k_id * 64);
+        const bool need_mask = k_oob || (k_start + 64 > seqlen_k) || (IS_CAUSAL && (k_start + 63 > q_start + causal_offset));
         if (need_mask) {
             auto mask_tile = [&](float s_t[8][4], int qr0, int qr1) {
                 int lim0 = qr0 + causal_offset;
@@ -2080,10 +2106,10 @@ vsqa_universal_nvfp4_kernel(
                 for (int nt = 0; nt < 8; ++nt) {
                     int kc0 = k_start + nt * 8 + t4 * 2;
                     int kc1 = kc0 + 1;
-                    if (kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim0)) s_t[nt][0] = -1e9f;
-                    if (kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim0)) s_t[nt][1] = -1e9f;
-                    if (kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim1)) s_t[nt][2] = -1e9f;
-                    if (kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim1)) s_t[nt][3] = -1e9f;
+                    if (k_oob || kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim0)) s_t[nt][0] = -1e9f;
+                    if (k_oob || kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim0)) s_t[nt][1] = -1e9f;
+                    if (k_oob || kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim1)) s_t[nt][2] = -1e9f;
+                    if (k_oob || kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim1)) s_t[nt][3] = -1e9f;
                 }
             };
             mask_tile(sA, q_start + qA_tok0, q_start + qA_tok1);
@@ -2120,16 +2146,20 @@ vsqa_universal_nvfp4_kernel(
 
     auto write_tile = [&](int tok0, int tok1, const float o_t[D_TILES][4], float l0, float l1) {
         int g0 = q_start + tok0, g1 = q_start + tok1;
-        float inv0 = (l0 > 0.0f) ? (P_SCALE_INV / l0) : 0.0f;
-        float inv1 = (l1 > 0.0f) ? (P_SCALE_INV / l1) : 0.0f;
+        bool valid0 = (l0 > 0.0f);
+        bool valid1 = (l1 > 0.0f);
+        float inv0 = valid0 ? (P_SCALE_INV / l0) : 0.0f;
+        float inv1 = valid1 ? (P_SCALE_INV / l1) : 0.0f;
         __nv_bfloat162* out0 = (g0 < seqlen_q) ? reinterpret_cast<__nv_bfloat162*>(O_out + o_bh_base + static_cast<int64_t>(g0) * D_HEAD) : nullptr;
         __nv_bfloat162* out1 = (g1 < seqlen_q) ? reinterpret_cast<__nv_bfloat162*>(O_out + o_bh_base + static_cast<int64_t>(g1) * D_HEAD) : nullptr;
         #pragma unroll
         for (int dt = 0; dt < D_TILES; ++dt) {
             int col_pair = dt * 4 + t4;
             float2 vm = (vm2 != nullptr) ? __bfloat1622float2(vm2[col_pair]) : make_float2(0.0f, 0.0f);
-            if (out0 != nullptr) out0[col_pair] = __floats2bfloat162_rn(o_t[dt][0] * inv0 + vm.x, o_t[dt][1] * inv0 + vm.y);
-            if (out1 != nullptr) out1[col_pair] = __floats2bfloat162_rn(o_t[dt][2] * inv1 + vm.x, o_t[dt][3] * inv1 + vm.y);
+            float2 vm0 = valid0 ? vm : make_float2(0.0f, 0.0f);
+            float2 vm1 = valid1 ? vm : make_float2(0.0f, 0.0f);
+            if (out0 != nullptr) out0[col_pair] = __floats2bfloat162_rn(o_t[dt][0] * inv0 + vm0.x, o_t[dt][1] * inv0 + vm0.y);
+            if (out1 != nullptr) out1[col_pair] = __floats2bfloat162_rn(o_t[dt][2] * inv1 + vm1.x, o_t[dt][3] * inv1 + vm1.y);
         }
     };
     write_tile(qA_tok0, qA_tok1, oA, lA0, lA1);
@@ -2142,17 +2172,28 @@ std::vector<torch::Tensor> quant_x_universal_nvfp4(
     int blk_n
 ) {
     TORCH_CHECK(x_bf16.is_cuda(), "x_bf16 must be a CUDA tensor");
+    TORCH_CHECK(x_bf16.dim() == 3 && x_bf16.scalar_type() == torch::kBFloat16,
+                "x_bf16 must be 3D bfloat16 [BH, N, D]");
     const c10::cuda::CUDAGuard device_guard(x_bf16.device());
+    check_sm120_device();
+    if (!x_bf16.is_contiguous()) x_bf16 = x_bf16.contiguous();
     int bh = x_bf16.size(0), N = x_bf16.size(1), D = x_bf16.size(2);
-    TORCH_CHECK(bh > 0 && N > 0 && blk_n > 0, "bh, N, blk_n must be positive");
+    TORCH_CHECK(bh > 0 && bh <= 65535 && N > 0 && blk_n > 0, "bh (<=65535), N, blk_n must be positive");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     int num_blks = (N + blk_n - 1) / blk_n;
     auto u8_opts = x_bf16.options().dtype(torch::kUInt8);
     auto x_fp4 = torch::empty({bh, num_blks, blk_n, D / 2}, u8_opts);
     auto x_sf  = torch::empty({bh, num_blks, blk_n, D / 16}, u8_opts);
-    const __nv_bfloat16* xm = x_mean_opt.has_value()
-        ? reinterpret_cast<const __nv_bfloat16*>(x_mean_opt.value().data_ptr<at::BFloat16>())
-        : nullptr;
+    torch::Tensor xm_c;
+    const __nv_bfloat16* xm = nullptr;
+    if (x_mean_opt.has_value()) {
+        const auto& xmt = x_mean_opt.value();
+        TORCH_CHECK(xmt.is_cuda() && xmt.device() == x_bf16.device(), "x_mean must be on the same CUDA device");
+        TORCH_CHECK(xmt.scalar_type() == torch::kBFloat16 && xmt.numel() == static_cast<int64_t>(bh) * D,
+                    "x_mean must be bfloat16 with BH*D elements");
+        xm_c = xmt.contiguous();
+        xm = reinterpret_cast<const __nv_bfloat16*>(xm_c.data_ptr<at::BFloat16>());
+    }
     dim3 grid(num_blks, bh);
     auto stream = at::cuda::getCurrentCUDAStream().stream();
     if (D == 128) {
@@ -2175,17 +2216,28 @@ std::vector<torch::Tensor> quant_v_transpose_universal_nvfp4(
     c10::optional<torch::Tensor> v_mean_opt // [BH, D] optional
 ) {
     TORCH_CHECK(v_bf16.is_cuda(), "v_bf16 must be a CUDA tensor");
+    TORCH_CHECK(v_bf16.dim() == 3 && v_bf16.scalar_type() == torch::kBFloat16,
+                "v_bf16 must be 3D bfloat16 [BH, N_k, D]");
     const c10::cuda::CUDAGuard device_guard(v_bf16.device());
+    check_sm120_device();
+    if (!v_bf16.is_contiguous()) v_bf16 = v_bf16.contiguous();
     int bh = v_bf16.size(0), N_k = v_bf16.size(1), D = v_bf16.size(2);
-    TORCH_CHECK(bh > 0 && N_k > 0, "bh and N_k must be positive");
+    TORCH_CHECK(bh > 0 && bh <= 65535 && N_k > 0, "bh (<=65535) and N_k must be positive");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     int num_k64 = (N_k + 63) / 64;
     auto u8_opts = v_bf16.options().dtype(torch::kUInt8);
     auto v_fp4 = torch::empty({bh, num_k64, D, 32}, u8_opts);
     auto v_sf  = torch::empty({bh, num_k64, D, 4},  u8_opts);
-    const __nv_bfloat16* vm = v_mean_opt.has_value()
-        ? reinterpret_cast<const __nv_bfloat16*>(v_mean_opt.value().data_ptr<at::BFloat16>())
-        : nullptr;
+    torch::Tensor vm_c;
+    const __nv_bfloat16* vm = nullptr;
+    if (v_mean_opt.has_value()) {
+        const auto& vmt = v_mean_opt.value();
+        TORCH_CHECK(vmt.is_cuda() && vmt.device() == v_bf16.device(), "v_mean must be on the same CUDA device");
+        TORCH_CHECK(vmt.scalar_type() == torch::kBFloat16 && vmt.numel() == static_cast<int64_t>(bh) * D,
+                    "v_mean must be bfloat16 with BH*D elements");
+        vm_c = vmt.contiguous();
+        vm = reinterpret_cast<const __nv_bfloat16*>(vm_c.data_ptr<at::BFloat16>());
+    }
     dim3 grid(num_k64, bh);
     auto stream = at::cuda::getCurrentCUDAStream().stream();
     if (D == 128) {
@@ -2218,28 +2270,72 @@ torch::Tensor vsqa_universal_nvfp4(
     bool is_causal,
     int p_scale_mode                           // 16 or 64
 ) {
-    TORCH_CHECK(q_fp4.is_cuda() && k_fp4.is_cuda() && v_fp4.is_cuda(), "q_fp4, k_fp4, v_fp4 must be CUDA tensors");
-    TORCH_CHECK(q_fp4.device() == k_fp4.device() && q_fp4.device() == v_fp4.device(), "All tensors must reside on the same CUDA device");
+    TORCH_CHECK(q_fp4.is_cuda() && q_sf.is_cuda() && k_fp4.is_cuda() && k_sf.is_cuda() &&
+                v_fp4.is_cuda() && v_sf.is_cuda(), "All quantized Q/K/V tensors must be CUDA tensors");
+    TORCH_CHECK(q_fp4.device() == q_sf.device() && q_fp4.device() == k_fp4.device() &&
+                q_fp4.device() == k_sf.device() && q_fp4.device() == v_fp4.device() &&
+                q_fp4.device() == v_sf.device(), "All tensors must reside on the same CUDA device");
+    TORCH_CHECK(q_fp4.dim() == 4 && q_sf.dim() == 4 && k_fp4.dim() == 4 && k_sf.dim() == 4 &&
+                v_fp4.dim() == 4 && v_sf.dim() == 4, "Quantized Q/K/V tensors must be 4D");
+    TORCH_CHECK(q_fp4.scalar_type() == torch::kUInt8 && q_sf.scalar_type() == torch::kUInt8 &&
+                k_fp4.scalar_type() == torch::kUInt8 && k_sf.scalar_type() == torch::kUInt8 &&
+                v_fp4.scalar_type() == torch::kUInt8 && v_sf.scalar_type() == torch::kUInt8,
+                "Quantized Q/K/V tensors must be uint8");
     const c10::cuda::CUDAGuard device_guard(q_fp4.device());
+    check_sm120_device();
+    if (!q_fp4.is_contiguous()) q_fp4 = q_fp4.contiguous();
+    if (!q_sf.is_contiguous())  q_sf  = q_sf.contiguous();
+    if (!k_fp4.is_contiguous()) k_fp4 = k_fp4.contiguous();
+    if (!k_sf.is_contiguous())  k_sf  = k_sf.contiguous();
+    if (!v_fp4.is_contiguous()) v_fp4 = v_fp4.contiguous();
+    if (!v_sf.is_contiguous())  v_sf  = v_sf.contiguous();
     int bh_q     = q_fp4.size(0);
     int num_q128 = q_fp4.size(1);
     int D        = q_fp4.size(3) * 2;
     int bh_kv    = k_fp4.size(0);
     int num_k64  = k_fp4.size(1);
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
-    TORCH_CHECK(bh_q > 0 && bh_kv > 0 && seqlen_q > 0 && seqlen_k > 0, "Batch/heads/seqlens must be positive");
+    TORCH_CHECK(bh_q > 0 && bh_q <= 65535 && bh_kv > 0 && seqlen_q > 0 && seqlen_k > 0,
+                "Batch/heads (<=65535) and seqlens must be positive");
     TORCH_CHECK(bh_q % bh_kv == 0, "BH_q must be divisible by BH_kv (GQA)");
+    TORCH_CHECK(q_fp4.size(2) == 128 &&
+                q_sf.size(0) == bh_q && q_sf.size(1) == num_q128 && q_sf.size(2) == 128 && q_sf.size(3) == D / 16,
+                "q_fp4/q_sf shape mismatch");
+    TORCH_CHECK(k_fp4.size(2) == 64 && k_fp4.size(3) == D / 2 &&
+                k_sf.size(0) == bh_kv && k_sf.size(1) == num_k64 && k_sf.size(2) == 64 && k_sf.size(3) == D / 16,
+                "k_fp4/k_sf shape mismatch");
+    TORCH_CHECK(v_fp4.size(0) == bh_kv && v_fp4.size(1) == num_k64 && v_fp4.size(2) == D && v_fp4.size(3) == 32 &&
+                v_sf.size(0) == bh_kv && v_sf.size(1) == num_k64 && v_sf.size(2) == D && v_sf.size(3) == 4,
+                "v_fp4/v_sf shape mismatch");
+    TORCH_CHECK((seqlen_q + 127) / 128 <= num_q128 && (seqlen_k + 63) / 64 <= num_k64,
+                "seqlen exceeds quantized Q/K/V block counts");
     TORCH_CHECK(p_scale_mode == 16 || p_scale_mode == 64, "p_scale_mode must be 16 or 64");
     int gqa_ratio = bh_q / bh_kv;
-    int topk_k64  = topk_idx_opt.has_value() ? topk_idx_opt.value().size(2) : num_k64;
+    int topk_k64  = num_k64;
 
     auto out = torch::empty({bh_q, seqlen_q, D}, q_fp4.options().dtype(torch::kBFloat16));
-    const __nv_bfloat16* vm_ptr = v_mean_opt.has_value()
-        ? reinterpret_cast<const __nv_bfloat16*>(v_mean_opt.value().data_ptr<at::BFloat16>())
-        : nullptr;
-    const int32_t* tki_ptr = topk_idx_opt.has_value()
-        ? topk_idx_opt.value().data_ptr<int32_t>()
-        : nullptr;
+    torch::Tensor vm_c;
+    const __nv_bfloat16* vm_ptr = nullptr;
+    if (v_mean_opt.has_value()) {
+        const auto& vm = v_mean_opt.value();
+        TORCH_CHECK(vm.is_cuda() && vm.device() == q_fp4.device(), "v_mean must be on the same CUDA device");
+        TORCH_CHECK(vm.scalar_type() == torch::kBFloat16 && vm.numel() == static_cast<int64_t>(bh_kv) * D,
+                    "v_mean must be bfloat16 with BH_kv*D elements");
+        vm_c = vm.contiguous();
+        vm_ptr = reinterpret_cast<const __nv_bfloat16*>(vm_c.data_ptr<at::BFloat16>());
+    }
+    torch::Tensor tki_c;
+    const int32_t* tki_ptr = nullptr;
+    if (topk_idx_opt.has_value()) {
+        const auto& tki = topk_idx_opt.value();
+        TORCH_CHECK(tki.is_cuda() && tki.device() == q_fp4.device(), "topk_idx must be on the same CUDA device");
+        TORCH_CHECK(tki.dim() == 3 || tki.dim() == 4, "topk_idx must be 3D or 4D");
+        tki_c = tki.to(torch::kInt32).contiguous();
+        topk_k64 = tki_c.size(-1);
+        TORCH_CHECK(topk_k64 > 0 && tki_c.numel() == static_cast<int64_t>(bh_q) * num_q128 * topk_k64,
+                    "topk_idx shape does not match [BH_q, num_q128, K_sel]");
+        tki_ptr = tki_c.data_ptr<int32_t>();
+    }
 
     dim3 grid(num_q128, bh_q);
     auto stream = at::cuda::getCurrentCUDAStream().stream();
@@ -2559,8 +2655,10 @@ vsqa_universal_d64_bn128_kernel(
         int s0 = p_idx * 2;
         int s1 = s0 + 1;
         bool has_k1 = (s1 < total_k64);
-        int k_id0 = (sel_ptr != nullptr) ? sel_ptr[s0] : s0;
-        int k_id1 = has_k1 ? ((sel_ptr != nullptr) ? sel_ptr[s1] : s1) : k_id0;
+        int raw0 = (sel_ptr != nullptr) ? sel_ptr[s0] : s0;
+        int raw1 = has_k1 ? ((sel_ptr != nullptr) ? sel_ptr[s1] : s1) : raw0;
+        int k_id0 = (static_cast<uint32_t>(raw0) < static_cast<uint32_t>(num_k64)) ? raw0 : 0;
+        int k_id1 = (static_cast<uint32_t>(raw1) < static_cast<uint32_t>(num_k64)) ? raw1 : 0;
         int64_t c0 = bh_k_base + k_id0;
         int64_t c1 = bh_k_base + k_id1;
         load_kv_stage_d64x2_async(
@@ -2620,19 +2718,20 @@ vsqa_universal_d64_bn128_kernel(
         if (has_k1) run_qk(st.k1_fp4, reinterpret_cast<const uint32_t*>(st.k1_sf), sA1, sB1);
 
         auto maybe_mask = [&](int step_i, float sA[8][4], float sB[8][4]) {
-            int k_id = (sel_ptr != nullptr) ? sel_ptr[step_i] : step_i;
-            int k_start = k_id * 64;
-            bool need = (k_start + 64 > seqlen_k) || (IS_CAUSAL && (k_start + 63 > q_start + causal_offset));
+            int raw_id = (sel_ptr != nullptr) ? sel_ptr[step_i] : step_i;
+            bool k_oob = (static_cast<uint32_t>(raw_id) >= static_cast<uint32_t>(num_k64));
+            int k_start = k_oob ? seqlen_k : (raw_id * 64);
+            bool need = k_oob || (k_start + 64 > seqlen_k) || (IS_CAUSAL && (k_start + 63 > q_start + causal_offset));
             if (need) {
                 auto mt = [&](float s_t[8][4], int qr0, int qr1) {
                     int lim0 = qr0 + causal_offset, lim1 = qr1 + causal_offset;
                     #pragma unroll
                     for (int nt = 0; nt < 8; ++nt) {
                         int kc0 = k_start + nt * 8 + t4 * 2, kc1 = kc0 + 1;
-                        if (kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim0)) s_t[nt][0] = -1e9f;
-                        if (kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim0)) s_t[nt][1] = -1e9f;
-                        if (kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim1)) s_t[nt][2] = -1e9f;
-                        if (kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim1)) s_t[nt][3] = -1e9f;
+                        if (k_oob || kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim0)) s_t[nt][0] = -1e9f;
+                        if (k_oob || kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim0)) s_t[nt][1] = -1e9f;
+                        if (k_oob || kc0 >= seqlen_k || (IS_CAUSAL && kc0 > lim1)) s_t[nt][2] = -1e9f;
+                        if (k_oob || kc1 >= seqlen_k || (IS_CAUSAL && kc1 > lim1)) s_t[nt][3] = -1e9f;
                     }
                 };
                 mt(sA, q_start + qA_tok0, q_start + qA_tok1);
@@ -2737,16 +2836,20 @@ vsqa_universal_d64_bn128_kernel(
     const int64_t o_bh_base = static_cast<int64_t>(bh_q) * seqlen_q * D_HEAD;
     auto write_tile = [&](int tok0, int tok1, const float o_t[D_TILES][4], float l0, float l1) {
         int g0 = q_start + tok0, g1 = q_start + tok1;
-        float inv0 = (l0 > 0.0f) ? (P_SCALE_INV / l0) : 0.0f;
-        float inv1 = (l1 > 0.0f) ? (P_SCALE_INV / l1) : 0.0f;
+        bool valid0 = (l0 > 0.0f);
+        bool valid1 = (l1 > 0.0f);
+        float inv0 = valid0 ? (P_SCALE_INV / l0) : 0.0f;
+        float inv1 = valid1 ? (P_SCALE_INV / l1) : 0.0f;
         __nv_bfloat162* out0 = (g0 < seqlen_q) ? reinterpret_cast<__nv_bfloat162*>(O_out + o_bh_base + static_cast<int64_t>(g0) * D_HEAD) : nullptr;
         __nv_bfloat162* out1 = (g1 < seqlen_q) ? reinterpret_cast<__nv_bfloat162*>(O_out + o_bh_base + static_cast<int64_t>(g1) * D_HEAD) : nullptr;
         #pragma unroll
         for (int dt = 0; dt < D_TILES; ++dt) {
             int col_pair = dt * 4 + t4;
             float2 vm = (vm2 != nullptr) ? __bfloat1622float2(vm2[col_pair]) : make_float2(0.0f, 0.0f);
-            if (out0 != nullptr) out0[col_pair] = __floats2bfloat162_rn(o_t[dt][0] * inv0 + vm.x, o_t[dt][1] * inv0 + vm.y);
-            if (out1 != nullptr) out1[col_pair] = __floats2bfloat162_rn(o_t[dt][2] * inv1 + vm.x, o_t[dt][3] * inv1 + vm.y);
+            float2 vm0 = valid0 ? vm : make_float2(0.0f, 0.0f);
+            float2 vm1 = valid1 ? vm : make_float2(0.0f, 0.0f);
+            if (out0 != nullptr) out0[col_pair] = __floats2bfloat162_rn(o_t[dt][0] * inv0 + vm0.x, o_t[dt][1] * inv0 + vm0.y);
+            if (out1 != nullptr) out1[col_pair] = __floats2bfloat162_rn(o_t[dt][2] * inv1 + vm1.x, o_t[dt][3] * inv1 + vm1.y);
         }
     };
     write_tile(qA_tok0, qA_tok1, oA, lA0, lA1);
@@ -2763,10 +2866,12 @@ std::vector<torch::Tensor> open_vsqa_compute_kv_mean(
     TORCH_CHECK(k.sizes() == v.sizes(), "k and v shapes must match");
     TORCH_CHECK(k.dtype() == torch::kBFloat16 && v.dtype() == torch::kBFloat16, "k, v must be BF16");
     const c10::cuda::CUDAGuard device_guard(k.device());
+    check_sm120_device();
     if (!k.is_contiguous()) k = k.contiguous();
     if (!v.is_contiguous()) v = v.contiguous();
     const int B = k.size(0), H_kv = k.size(1), N_k = k.size(2), D = k.size(3);
     TORCH_CHECK(B > 0 && H_kv > 0 && N_k > 0, "B, H_kv, N_k must be positive");
+    TORCH_CHECK(static_cast<int64_t>(B) * H_kv <= 65535, "B * H_kv exceeds CUDA gridDim.y limit (65535)");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     const int bh_kv = B * H_kv;
     auto stream = at::cuda::getCurrentCUDAStream().stream();
@@ -2808,10 +2913,12 @@ std::vector<torch::Tensor> open_vsqa_quant_kv_blocks(
     TORCH_CHECK(k_chunk.sizes() == v_chunk.sizes(), "k_chunk and v_chunk shapes must match");
     TORCH_CHECK(k_chunk.dtype() == torch::kBFloat16 && v_chunk.dtype() == torch::kBFloat16, "k_chunk, v_chunk must be BF16");
     const c10::cuda::CUDAGuard device_guard(k_chunk.device());
+    check_sm120_device();
     if (!k_chunk.is_contiguous()) k_chunk = k_chunk.contiguous();
     if (!v_chunk.is_contiguous()) v_chunk = v_chunk.contiguous();
     const int B = k_chunk.size(0), H_kv = k_chunk.size(1), M = k_chunk.size(2), D = k_chunk.size(3);
     TORCH_CHECK(B > 0 && H_kv > 0 && M > 0, "B, H_kv, M must be positive");
+    TORCH_CHECK(static_cast<int64_t>(B) * H_kv <= 65535, "B * H_kv exceeds CUDA gridDim.y limit (65535)");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     const int bh_kv = B * H_kv;
     const int num_k64 = (M + 63) / 64;
@@ -2827,11 +2934,19 @@ std::vector<torch::Tensor> open_vsqa_quant_kv_blocks(
     const __nv_bfloat16* km_ptr = nullptr;
     const __nv_bfloat16* vm_ptr = nullptr;
     if (k_mean_opt.has_value()) {
-        km_c = k_mean_opt.value().contiguous();
+        const auto& km = k_mean_opt.value();
+        TORCH_CHECK(km.is_cuda() && km.device() == k_chunk.device(), "k_mean must be on the same CUDA device");
+        TORCH_CHECK(km.scalar_type() == torch::kBFloat16 && km.numel() == static_cast<int64_t>(bh_kv) * D,
+                    "k_mean must be bfloat16 with B*H_kv*D elements");
+        km_c = km.contiguous();
         km_ptr = reinterpret_cast<const __nv_bfloat16*>(km_c.data_ptr<at::BFloat16>());
     }
     if (v_mean_opt.has_value()) {
-        vm_c = v_mean_opt.value().contiguous();
+        const auto& vm = v_mean_opt.value();
+        TORCH_CHECK(vm.is_cuda() && vm.device() == k_chunk.device(), "v_mean must be on the same CUDA device");
+        TORCH_CHECK(vm.scalar_type() == torch::kBFloat16 && vm.numel() == static_cast<int64_t>(bh_kv) * D,
+                    "v_mean must be bfloat16 with B*H_kv*D elements");
+        vm_c = vm.contiguous();
         vm_ptr = reinterpret_cast<const __nv_bfloat16*>(vm_c.data_ptr<at::BFloat16>());
     }
 
@@ -2872,16 +2987,30 @@ torch::Tensor open_vsqa_forward_prequant_kv(
     TORCH_CHECK(q.device() == k_fp4.device() && q.device() == k_sf.device() && q.device() == v_fp4.device() && q.device() == v_sf.device(),
                 "All tensors must reside on the same CUDA device");
     TORCH_CHECK(q.dim() == 4 && q.dtype() == torch::kBFloat16, "q must be 4D BF16 [B, H_q, N_q, D]");
+    TORCH_CHECK(k_fp4.dim() == 4 && k_sf.dim() == 4 && v_fp4.dim() == 4 && v_sf.dim() == 4,
+                "k_fp4, k_sf, v_fp4, v_sf must be 4D tensors");
+    TORCH_CHECK(k_fp4.scalar_type() == torch::kUInt8 && k_sf.scalar_type() == torch::kUInt8 &&
+                v_fp4.scalar_type() == torch::kUInt8 && v_sf.scalar_type() == torch::kUInt8,
+                "k_fp4, k_sf, v_fp4, v_sf must be uint8");
+    TORCH_CHECK(k_fp4.is_contiguous() && k_sf.is_contiguous() && v_fp4.is_contiguous() && v_sf.is_contiguous(),
+                "k_fp4, k_sf, v_fp4, v_sf must be contiguous");
     const c10::cuda::CUDAGuard device_guard(q.device());
+    check_sm120_device();
     if (!q.is_contiguous()) q = q.contiguous();
     const int B = q.size(0), H_q = q.size(1), N_q = q.size(2), D = q.size(3);
     TORCH_CHECK(B > 0 && H_q > 0 && N_q > 0 && seqlen_k > 0, "B, H_q, N_q, seqlen_k must be positive");
+    TORCH_CHECK(static_cast<int64_t>(B) * H_q <= 65535, "B * H_q exceeds CUDA gridDim.y limit (65535)");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     TORCH_CHECK(p_scale_mode == 16 || p_scale_mode == 64, "p_scale_mode must be 16 or 64");
     const int bh_q = B * H_q;
     const int bh_kv = k_fp4.size(0);
     const int k_stride_blocks = k_fp4.size(1);
     TORCH_CHECK(bh_kv > 0 && bh_q % bh_kv == 0, "B*H_q must be divisible by B*H_kv");
+    TORCH_CHECK(k_fp4.size(2) == 64 && k_fp4.size(3) == D / 2 &&
+                k_sf.size(0) == bh_kv && k_sf.size(1) == k_stride_blocks && k_sf.size(2) == 64 && k_sf.size(3) == D / 16 &&
+                v_fp4.size(0) == bh_kv && v_fp4.size(1) == k_stride_blocks && v_fp4.size(2) == D && v_fp4.size(3) == 32 &&
+                v_sf.size(0) == bh_kv && v_sf.size(1) == k_stride_blocks && v_sf.size(2) == D && v_sf.size(3) == 4,
+                "Pre-quantized KV cache tensor shapes do not match [B*H_kv, max_blocks, ...]");
     TORCH_CHECK((seqlen_k + 63) / 64 <= k_stride_blocks, "seqlen_k exceeds preallocated KV cache blocks");
     const int gqa_ratio = bh_q / bh_kv;
     const int num_q128 = (N_q + 127) / 128;
@@ -2992,6 +3121,7 @@ torch::Tensor open_vsqa_forward_bf16(
     TORCH_CHECK(q.dim() == 4 && k.dim() == 4 && v.dim() == 4, "q, k, v must be 4D [B, H, N, D]");
     TORCH_CHECK(q.dtype() == torch::kBFloat16 && k.dtype() == torch::kBFloat16 && v.dtype() == torch::kBFloat16, "q, k, v must be BF16");
     const c10::cuda::CUDAGuard device_guard(q.device());
+    check_sm120_device();
     if (!q.is_contiguous()) q = q.contiguous();
     if (!k.is_contiguous()) k = k.contiguous();
     if (!v.is_contiguous()) v = v.contiguous();
@@ -2999,6 +3129,7 @@ torch::Tensor open_vsqa_forward_bf16(
     const int B = q.size(0), H_q = q.size(1), N_q = q.size(2), D = q.size(3);
     const int H_kv = k.size(1), N_k = k.size(2);
     TORCH_CHECK(B > 0 && H_q > 0 && H_kv > 0 && N_q > 0 && N_k > 0, "Batch, heads, and sequence lengths must be positive");
+    TORCH_CHECK(static_cast<int64_t>(B) * H_q <= 65535, "B * H_q exceeds CUDA gridDim.y limit (65535)");
     TORCH_CHECK(k.size(0) == B && k.size(3) == D && k.sizes() == v.sizes(), "Incompatible q/k/v shapes");
     TORCH_CHECK(D == 64 || D == 128, "head_dim must be 64 or 128");
     TORCH_CHECK(H_q % H_kv == 0, "H_q must be divisible by H_kv (GQA)");

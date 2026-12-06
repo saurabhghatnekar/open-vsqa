@@ -2,7 +2,7 @@
 
 **Universal Blackwell (`sm_120a`) NVFP4 Sparse & Causal Attention Library, Machine-Checked Lean 4 Proofs, Streaming Frozen-Anchor KV-Cache, and Zero-Offload 14B Video Diffusion Engine**
 
-`open-vsqa` is an Apache-2.0, `pip`-installable CUDA/PTX library and 14B video diffusion engine built natively for NVIDIA Blackwell (`sm_120a` — `RTX 5090` and `RTX PRO 6000`). Using hand-tuned `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` kernels (`0 B` register spills; only `1.1%` quantization overhead at 128K) paired with **$O(H_{kv}d)$ Dual-Invariant `Smooth-K` + Register-Fused `Smooth-V`**, exact power-of-2 `UE4M3` probability scaling (`1536 = 6 × 256`), and K-only BOS-skip centering (formally verified in zero-`sorry` Lean 4 in [formal/](formal/)), `Open-VSQA` sweeps **NVIDIA `cuDNN 9.19.0` Blackwell SDPA**, **PyTorch BF16 FA2**, official **SageAttention2++ (INT8/FP8)**, and official **SageAttention3 (FP4)** across **all 9/9 standalone workloads (`d=64` & `d=128`, causal & bidirectional)** under strict 256 MB L2-flushed 3-permutation timing — while eliminating `SageAttention3`'s $\Omega(BHN^2/B_M)$ FP32 $\delta_s$ memory wall (`17.6×` lower workspace VRAM at 128K: `1,456` vs. `25,608 MB`; zero 32 GB OOMs; zero CUTLASS TMA `XID 13` crashes).
+`open-vsqa` is an Apache-2.0, `pip`-installable CUDA/PTX library and 14B video diffusion engine built natively for NVIDIA Blackwell (`sm_120a` — `RTX 5090` and `RTX PRO 6000`). Using hand-tuned `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` kernels (`0 B` register spills across all `d=128` and `d=64` P64/causal kernels; `8 B` stack on `d=64` non-causal P16; only `1.1%` quantization overhead at 128K) paired with **$O(H_{kv}d)$ Dual-Invariant `Smooth-K` + Register-Fused `Smooth-V`**, exact power-of-2 `UE4M3` probability scaling (`1536 = 6 × 256`), and K-only BOS-skip centering (formally verified in zero-`sorry` Lean 4 in [formal/](formal/)), `Open-VSQA` sweeps **NVIDIA `cuDNN 9.19.0` Blackwell SDPA**, **PyTorch BF16 FA2**, official **SageAttention2++ (INT8/FP8)**, and official **SageAttention3 (FP4)** across **all 9/9 standalone workloads (`d=64` & `d=128`, causal & bidirectional)** under strict 256 MB L2-flushed 3-permutation timing — while eliminating `SageAttention3`'s $\Omega(BHN^2/B_M)$ FP32 $\delta_s$ memory wall (`17.6×` lower workspace VRAM at 128K: `1,456` vs. `25,608 MB`; zero 32 GB OOMs; zero CUTLASS TMA `XID 13` crashes).
 
 ![128K Causal LLM Throughput & O(Hd) vs O(N^2) Memory Wall](docs/figures/fig5_llm_128k_and_vram.png)
 
@@ -14,7 +14,7 @@
 git clone https://github.com/saurabhghatnekar/open-vsqa.git
 cd open-vsqa
 pip install --no-build-isolation -e .
-pytest -v tests/   # 27/27 tests: 9 CPU API/meta/KV-cache tests + 18 Blackwell sm_120a GPU tests (incl. torch.compile fullgraph=True)
+pytest -v tests/   # 31/31 tests: 10 CPU API/meta/KV-cache tests + 21 Blackwell sm_120a GPU tests (incl. torch.compile fullgraph=True)
 ```
 
 ```python
@@ -24,7 +24,7 @@ import torch, open_vsqa
 q = torch.randn(1, 32, 65536, 128, dtype=torch.bfloat16, device="cuda")
 k = torch.randn(1, 8,  65536, 128, dtype=torch.bfloat16, device="cuda")
 v = torch.randn(1, 8,  65536, 128, dtype=torch.bfloat16, device="cuda")
-out = open_vsqa.attention(q, k, v, is_causal=True, p_scale_mode=64)  # 850 TFLOPS @ 64K, 864 TFLOPS @ 128K (L2-flushed)
+out = open_vsqa.attention(q, k, v, is_causal=True, p_scale_mode=64)  # 864.5 TFLOPS @ 64K, 875.2 TFLOPS @ 128K (L2-flushed)
 
 # 2. Zero-graph-break torch.compile integration via torch.ops.open_vsqa.attention
 compiled_attn = torch.compile(open_vsqa.attention, fullgraph=True)
@@ -74,11 +74,11 @@ All `v0.2.1` numbers below come verbatim from [docs/rigorous_audit_v02.json](doc
   - **WikiText-2 PPL (`4K / 8K`):** `6.514 / 7.107` (`P64`), `6.585 / 7.101` (`P16`), `6.534 / 7.042` (`Smooth-K` only) vs. BF16 `FA2` `5.972 / 6.493` and 8-bit `Sage2++` `5.996 / 6.494` — while removing `Smooth-K` explodes PPL **`179×` to `1,067.6`** @ 4K (`986.6` @ 8K). *(In the earlier single-window 4K ablation [docs/track_b_tier1_llm_ablation.json](docs/track_b_tier1_llm_ablation.json): `5.822–5.887` vs. `5.764` BF16; no-smooth `2,725.5`; `Sage3`: `125.9` PPL, `0%` NIAH, `XID 13` crash at `128K`.)*
   - **Streaming Frozen-Anchor KV-Cache (4K→8K):** **`129.5 MB` vs. `448.0 MB` BF16 (`3.46×` KV compression)**, continuation PPL `7.666` vs. `7.066` `FA2`.
 
-- **Standard Public LLM Benchmarks (`lm-eval-harness` + 48-Trial `RULER` `8K–128K` + Adaptive `Smooth-V` Gate, [docs/icml_llm_eval.json](docs/icml_llm_eval.json)):**
-  - **48-Trial `RULER` (`8K / 32K / 64K / 128K`, `S-NIAH-1/2`, `MK-NIAH-1`, 4-hop `VT`):**
+- **Standard Public LLM Benchmarks (`lm-eval-harness` + 48-Trial Synthetic `RULER`-Style Long-Context Probe `8K–128K` + `Smooth-V` Gate Diagnostic, [docs/icml_llm_eval.json](docs/icml_llm_eval.json)):**
+  - **48-Trial Synthetic `RULER`-Style Probe (`8K / 32K / 64K / 128K`, `S-NIAH-1/2`, `MK-NIAH-1`, 4-hop `VT`; custom synthetic harness, not the full official `RULER` suite):**
     - `Llama-3.1-8B` (32/32L FP4): **`Open-VSQA (P64)` ties BF16 FA2 & `Sage2++` at `45/48` (`93.8%`)** — beating BF16 at 128K (`11/12` vs. `9/12`) at **`10.61 s` (`1.75×` E2E vs. BF16, `1.16×` vs. `Sage2++`)**.
     - `Qwen2.5-7B` (28/28L FP4): **`Open-VSQA (P64)` reaches `40/48` (`83.3%`)** at **`9.07 s` (`1.67×` E2E vs. BF16)**, tying `Sage2++` on 4-hop `VT` (`6/12`).
-  - **FULL Zero-Shot `lm-eval` (`ARC-C`, `WinoGrande`, `LAMBADA-OpenAI`, `PIQA`) & Adaptive `Smooth-V` Gate (`τ = 0.25`):** Both LLMs exhibit near-zero `V` DC/AC ratio (`median 0.0044–0.0053`, `max 0.0155`), so gating `Smooth-V` automatically skips it on 100% of LLM layers and lifts 4-task average on both models (`Llama-3.1`: `67.83% → 68.27%` vs. `70.69%` BF16; `Qwen2.5`: `65.48% → 66.21%` vs. `68.50%` BF16).
+  - **FULL Zero-Shot `lm-eval` (`ARC-C`, `WinoGrande`, `LAMBADA-OpenAI`, `PIQA`) & `Smooth-V` Gate (`τ = 0.25`):** Both LLMs exhibit near-zero `V` DC/AC ratio (`median 0.0044–0.0053`, `max 0.0155`), so the `τ = 0.25` gate triggers on `0%` of layers across both LLMs (acting purely as a safety fallback for DC-heavy layers while disabling `Smooth-V` on standard LLMs), lifting 4-task average on both models (`Llama-3.1`: `67.83% → 68.27%` vs. `70.69%` BF16; `Qwen2.5`: `65.48% → 66.21%` vs. `68.50%` BF16).
 
 ![20-Cell Qwen2.5-7B NIAH Heatmap & v0.2 Universal Speedups](docs/figures/fig7_niah_heatmap_and_d64.png)
 
@@ -111,9 +111,9 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 | **Pure 100% NVFP4 (`v7 P64`)** | **`2.71 s`** | **`2.03×` (`1.40×`)** | **`84.92%`** | **`75.57%`** | **`83.05%`** (`+0.16%`) | [v7 P64 JSON](docs/vbench_official_vsqa_v5_all_480p_s4_seeds1.json) |
 | **`Hybrid S4-L10` (`6.25%` BF16)** | **`2.93 s`** | **`1.88×` (`1.30×`)** | **`84.98%`** | **`75.72%`** | **`83.13%`** (`+0.24%`) | [hybrid_s4_last10 JSON](docs/vbench_official_hybrid_s4_last10_480p_s4_seeds1.json) |
 - **180-Video Sharpness-Recovery Pareto (`30 prompts × 6 configs`, [docs/track_b_tier2_sharpness_vbench.json](docs/track_b_tier2_sharpness_vbench.json)):** `hybrid_s4_last10` (`6.25%` BF16) cuts Tenengrad damping in half (`0.923 → 0.962`), restores Laplacian to `0.996`, and attains the **highest LAION-Aesthetic V2 (`6.031` vs. `6.010` BF16 SLA)** and **CLIP-B Background (`97.71`)** at `2.944 s` (`1.29× RT`).
-- **Double-Blind Human A/B Study (`9` independent external raters, `86` pairwise judgments across `57/60` pairs, median `19.9 s`/pair, excluding author; [docs/human_ab_results.json](docs/human_ab_results.json)):**
-  - **Pure 100% NVFP4 (`v7 P64`, CLI tag `vsqa_v5_all`) vs. Full BF16 SLA (`n=42`):** `14` win / `9` tie / `19` loss → **`54.8%` win-or-tie** (`[39.9, 68.8]%`), two-sided binomial **`p = 0.4869`** (statistically indistinguishable from 50/50 parity).
-  - **Hybrid (`hybrid_s4_full`) vs. Full BF16 SLA (`n=44`):** `15` win / `11` tie / `18` loss → **`59.1%` win-or-tie** (`[44.4, 72.3]%`), two-sided binomial **`p = 0.7283`** (statistical parity).
+- **Double-Blind Human A/B Pilot (`9` independent external raters, `86` pairwise judgments across `57/60` pairs, median `19.9 s`/pair, excluding author; [docs/human_ab_results.json](docs/human_ab_results.json)):**
+  - **Pure 100% NVFP4 (`v7 P64`, CLI tag `vsqa_v5_all`) vs. Full BF16 SLA (`n=42`, `33` non-tie):** `14` win / `9` tie / `19` loss → **`54.8%` win-or-tie** (`[39.9, 68.8]%`), two-sided binomial **`p = 0.4869`** (no statistically significant preference detected; note `n = 33` non-tie votes is underpowered for a formal equivalence claim).
+  - **Hybrid (`hybrid_s4_full`, `25%` BF16 — distinct from `hybrid_s4_last10`'s `6.25%` BF16 in VBench) vs. Full BF16 SLA (`n=44`, `33` non-tie):** `15` win / `11` tie / `18` loss → **`59.1%` win-or-tie** (`[44.4, 72.3]%`), two-sided binomial **`p = 0.7283`** (no statistically significant preference detected in this small-N pilot).
 - **Zero-Shot Drop-In `diffusers` E2E across 3 DiT Families (`v0.2.1` single-call C++ vs. `Sage2++` and `Sage3`):**
   - **`FLUX-12B MMDiT` (`shuttle-3-diffusion`, 4-step, `2048p`):** Fastest wall-clock in [docs/rigorous_audit_v02.json](docs/rigorous_audit_v02.json) at **`5.51 s` (`P64`) / `5.58 s` (`P16`)** vs. `Sage3` (`5.70 s`), `Sage2++` (`5.76 s`), and `FA2` (`6.64 s`), with pure zero-shot 4-bit PSNR `14.55 / 14.12 dB` vs. `Sage3` (`20.78 dB`) and 8-bit `Sage2++` (`26.96 dB`). Across the 4-prompt CLIP audit ([docs/track_b_tier1_nonwan_e2e.json](docs/track_b_tier1_nonwan_e2e.json)), semantic alignment stayed on par (`30.14` `P64` / `29.84` `P16` CLIP-T2I vs. `30.12` `FA2`).
   - **`CogVideoX-2b` (`d=64`, `25` steps):** Fastest wall-clock in [docs/rigorous_audit_v02.json](docs/rigorous_audit_v02.json) (2-prompt audit) at **`19.58 s` (`P64`) / `20.41 s` (`P16`)** vs. `Sage2++` (`20.56 s`), `Sage3` (`21.61 s`), and `FA2` (`24.18 s`), with PSNR `19.43 dB` (`P16`) / `19.04 dB` (`P64`) vs. `Sage3` (`21.61 dB`) and `Sage2++` (`24.13 dB`). Across the 4-prompt CLIP/Tenengrad audit ([docs/track_b_tier1_nonwan_e2e.json](docs/track_b_tier1_nonwan_e2e.json)), `P16` achieved `22.01 dB` PSNR, `27.31` CLIP-T2I, and `0.998` Tenengrad vs. `Sage3` (`20.91 dB` / `27.05` / `0.984`).
@@ -128,7 +128,7 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 - **4-bit quantization floor vs. 8-bit attention:** On zero-mean Gaussian tensors without DC outliers, 4-bit FP4 incurs a `~17–19%` relative $L_2$ noise floor vs. `~3.4–3.8%` for 8-bit `SageAttention2++`. On real models this surfaces as:
   - `+0.45–0.61` WikiText-2 PPL when running 100% of LLM layers in FP4 vs. BF16/8-bit `Sage2++` (still avoiding `Sage3`'s `28.5–125.9` PPL collapse and `XID 13` 128K crashes).
   - Pixel-level PSNR drift on zero-shot 4-step `FLUX-12B` (`14.1–14.6 dB`) and un-finetuned `CogVideoX-2b` (`19.0–22.0 dB`). For pixel-strict diffusion parity, retain a small fraction of final denoising layers in BF16 (as in `LightWan2.2` `hybrid_s4_last10`: `6.25%` BF16 layers → `83.13%` official 16-dim VBench and human A/B parity).
-- **Streaming KV-cache regime:** `OpenVSQAKVCache` compresses KV memory `3.46×` with zero prefix re-quantization across chunked prefill and single-token decode; single-token decode at batch size 1 is HBM-bandwidth-bound rather than MMA-compute-bound, and frozen prefill anchors assume stationary channel DC offsets across continuation tokens.
+- **Streaming KV-cache regime:** `OpenVSQAKVCache` compresses populated KV memory `3.46×` (`kv_bytes()` reports logical populated bytes; `allocated_bytes()` reports preallocated capacity) with zero prefix re-quantization across chunked prefill and streaming decode. Because the pre-quantized attention kernel schedules `BM = 128` queries per CTA without Split-K, batch-1 single-token decode is both HBM-bandwidth-bound and under-occupies SMs relative to chunked prefill or batched decode. Frozen prefill anchors assume stationary channel DC offsets across continuation tokens, and initial prefills should exceed `32` tokens so K-only BOS-skip activates.
 
 ---
 
@@ -136,9 +136,9 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 
 - `open_vsqa/__init__.py`, `open_vsqa/kv_cache.py`, `setup.py`, `pyproject.toml`, `LICENSE` — Apache-2.0 `pip`-installable universal Blackwell NVFP4 attention (`torch.ops.open_vsqa.attention`) & streaming frozen-anchor KV-cache package.
 - `kernels/vsqa_sm120.cu` — Native `sm_120a` NVFP4 sparse & universal causal/GQA/dense kernels (`d ∈ {64, 128}`, `P_SCALE_BOOST = 1536`, K-only BOS-skip, `CUDAGuard` + strict `TORCH_CHECK` across all C++ entrypoints, `open_vsqa_forward_bf16`, and pre-quantized KV-cache ops).
-- `kernels/dit_ops_sm120.cu` — Zero-roundtrip DiT fusions (in-place Residual+AdaLN+NVFP4, stride-8 1-pass Smooth-K/V, pad-folded cross-attention).
+- `kernels/dit_ops_sm120.cu` — Zero-roundtrip DiT fusions (in-place Residual+AdaLN+NVFP4, stride-8 1-pass Smooth-K/V, pad-folded cross-attention; `CUDAGuard` + current-stream launches).
 - `engine/lightwan22_engine.py` — Full 14B zero-offload engine (`FP8 UMT5-XXL`, `hybrid_s4_last10` selective BF16 hook, streaming `TAEHV`).
-- `tests/test_api_and_cpu.py` & `tests/test_universal_nvfp4.py` — 27-test `pytest` suite covering CPU API/meta/KV-cache invariants, Blackwell `sm_120a` accuracy & streaming KV-cache, `torch.compile(fullgraph=True)`, and CUDA/C++ validation guards.
+- `tests/test_api_and_cpu.py`, `tests/test_universal_nvfp4.py` & `.github/workflows/ci.yml` — 31-test `pytest` suite covering CPU API/meta/KV-cache invariants, Blackwell `sm_120a` accuracy & streaming KV-cache, `torch.compile(fullgraph=True)`, and CUDA/C++ validation & OOB `topk_idx` guards, backed by GitHub Actions CI for CPU tests and Lean 4 builds.
 - `formal/` — Standalone zero-`sorry`, zero-axiom **Lean 4 formal verification** (`UE4M3AndE2M1.lean`, `SmoothKV.lean`, `KVCacheSafety.lean`) proving `UE4M3` monotonicity & `P_SCALE_BOOST = 1536` (`0x78`) exactness, arbitrary-anchor `Smooth-K/V` invariance, and `OpenVSQAKVCache` prefix immutability & exact `32/9 ≈ 3.5556×` compression.
 - `modal_icml_baselines.py`, `modal_icml_llm_eval.py`, `modal_rigorous_audit.py` & `modal_vbench_official.py` — Reproducible `cuDNN 9.19.0` / roofline audit, FULL `lm-eval` + 48-trial `RULER` + Adaptive `Smooth-V` suite, L2-flushed 3-permutation audit (`--pytest-only` for fast Blackwell CI), and matched 3-way official 16-dimension VBench runner.
 - `scripts/human_ab_study.py` & `modal_human_ab_app.py` — Double-blind human A/B video preference server & exact binomial analyzer.
@@ -148,5 +148,5 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 
 ## Live Self-Rendering Stream Demo (`JETSTREAM` UI)
 
-- **Live Stream:** https://ghatnekar-saurabh--stream-renders-itself-live-jetstreams-e40ab9.us-east.modal.run
-- **Side-by-Side Race & Benchmark:** https://ghatnekar-saurabh--stream-renders-itself-live-jetstreams-e40ab9.us-east.modal.run/#compare
+- **Live Stream:** https://ghatnekar-saurabh--stream-renders-itself-live-web-app.us-east.modal.run
+- **Side-by-Side Race & Benchmark:** https://ghatnekar-saurabh--stream-renders-itself-live-web-app.us-east.modal.run/#compare

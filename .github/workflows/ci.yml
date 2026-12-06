@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  cpu-tests:
+    name: CPU API, Meta & KV-Cache Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install CPU PyTorch and open-vsqa
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.8.0" numpy pytest wheel
+          OPEN_VSQA_SKIP_CUDA_BUILD=1 pip install --no-build-isolation -e ".[dev]"
+
+      - name: Run CPU test suite
+        run: pytest -v tests/test_api_and_cpu.py
+
+  lean-formal:
+    name: Lean 4 Formal Verification (Zero sorry / Zero axioms)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan and pinned Lean 4 toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build Lean 4 proofs
+        working-directory: formal
+        run: lake build
+
+      - name: Audit zero sorry, zero axiom, zero native_decide
+        run: |
+          if grep -rnE '\b(sorry|admit|axiom|native_decide)\b' formal/OpenVSQAFormal/; then
+            echo "Forbidden tactic/axiom detected in formal proofs!"
+            exit 1
+          fi
+          echo "Lean 4 audit passed: zero sorry, zero axiom, zero native_decide."

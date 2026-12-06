@@ -16,11 +16,12 @@ global full-sequence mean — a persistent NVFP4 KV cache can:
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Optional
 
 import torch
 
-from open_vsqa import _validate_topk_idx, load_extension
+from open_vsqa import _check_sm120_capability, _validate_topk_idx, load_extension
 
 
 class OpenVSQAKVCache:
@@ -73,6 +74,7 @@ class OpenVSQAKVCache:
         if self._ext is None:
             if self.device.type != "cuda":
                 raise ValueError(f"OpenVSQAKVCache requires a CUDA device, got {self.device}")
+            _check_sm120_capability(self.device)
             self._ext = load_extension()
         return self._ext
 
@@ -107,11 +109,27 @@ class OpenVSQAKVCache:
         self._v_tail = None
 
     def kv_bytes(self) -> int:
-        """Exact byte footprint of stored NVFP4 KV blocks + frozen anchors + tiny tail."""
+        """Logical byte footprint of currently populated NVFP4 KV blocks + frozen anchors + tail."""
         used_blocks = (self.seqlen + self.BLOCK_N - 1) // self.BLOCK_N
         D = self.head_dim
         per_block = 64 * (D // 2 + D // 16) + D * (32 + 4)  # K + V FP4 & UE4M3 scales
         total = self.bh_kv * used_blocks * per_block
+        if self.k_mean is not None:
+            total += self.k_mean.numel() * self.k_mean.element_size()
+        if self.v_mean is not None:
+            total += self.v_mean.numel() * self.v_mean.element_size()
+        if self._k_tail is not None:
+            total += 2 * self._k_tail.numel() * self._k_tail.element_size()
+        return total
+
+    def allocated_bytes(self) -> int:
+        """Actual preallocated device buffer footprint (across all `max_blocks`) + anchors + tail."""
+        total = (
+            self.k_fp4.numel() * self.k_fp4.element_size()
+            + self.k_sf.numel() * self.k_sf.element_size()
+            + self.v_fp4.numel() * self.v_fp4.element_size()
+            + self.v_sf.numel() * self.v_sf.element_size()
+        )
         if self.k_mean is not None:
             total += self.k_mean.numel() * self.k_mean.element_size()
         if self.v_mean is not None:
@@ -130,7 +148,12 @@ class OpenVSQAKVCache:
         *,
         freeze_anchors: bool = True,
     ) -> None:
-        """Append [B, H_kv, N_new, D] BF16/FP16 keys & values with zero prefix re-quantization."""
+        """Append [B, H_kv, N_new, D] BF16/FP16 keys & values with zero prefix re-quantization.
+
+        Note: FP16 inputs are cast to BF16 internally before quantization. On the initial
+        append (`seqlen == 0`), prefer prefilling `N_new > 32` tokens so BOS-skip activates
+        when freezing the Smooth-K anchor.
+        """
         if k_new.ndim != 4 or v_new.ndim != 4:
             raise ValueError(f"Expected 4D [B, H_kv, N_new, D] tensors, got {k_new.shape} and {v_new.shape}")
         if k_new.size(0) != self.batch_size or k_new.size(1) != self.num_kv_heads or k_new.size(3) != self.head_dim:
@@ -161,11 +184,21 @@ class OpenVSQAKVCache:
 
         ext = self._get_ext()
 
-        # Freeze O(H_kv * D) Smooth-K/V anchors once on initial prefill
+        # Freeze O(H_kv * D) Smooth-K/V anchors once on initial prefill (commit only after quant succeeds)
+        km_target = self.k_mean
+        vm_target = self.v_mean
         if self.seqlen == 0 and freeze_anchors and (self.smooth_k or self.smooth_v):
+            if self.smooth_k and k_new.size(2) <= 32:
+                warnings.warn(
+                    f"Freezing Smooth-K anchor on a short initial chunk (N_new={k_new.size(2)} <= 32); "
+                    "BOS-skip only activates for N_k > 32, so a 1-token initial append may freeze on a "
+                    "BOS attention-sink outlier. Prefer prefilling >32 tokens first.",
+                    UserWarning,
+                    stacklevel=2,
+                )
             km, vm = ext.open_vsqa_compute_kv_mean(k_new, v_new)
-            self.k_mean = km if self.smooth_k else None
-            self.v_mean = vm if self.smooth_v else None
+            km_target = km if self.smooth_k else None
+            vm_target = vm if self.smooth_v else None
 
         # Combine ONLY the <=63-token partial tail block with arriving tokens
         if self._k_tail is not None:
@@ -181,12 +214,14 @@ class OpenVSQAKVCache:
         self._ensure_capacity(end_blk)
 
         # Quantize ONLY the newly appended / tail blocks against frozen (k_mean, v_mean)
-        kf, ks, vf, vs = ext.open_vsqa_quant_kv_blocks(k_work, v_work, self.k_mean, self.v_mean)
+        kf, ks, vf, vs = ext.open_vsqa_quant_kv_blocks(k_work, v_work, km_target, vm_target)
         self.k_fp4[:, start_blk:end_blk].copy_(kf)
         self.k_sf[:, start_blk:end_blk].copy_(ks)
         self.v_fp4[:, start_blk:end_blk].copy_(vf)
         self.v_sf[:, start_blk:end_blk].copy_(vs)
 
+        self.k_mean = km_target
+        self.v_mean = vm_target
         self.seqlen += k_new.size(2)
         self.full_blocks = self.seqlen // self.BLOCK_N
         tail_rem = self.seqlen % self.BLOCK_N
@@ -207,7 +242,11 @@ class OpenVSQAKVCache:
         sm_scale: Optional[float] = None,
         use_d64_bn128: bool = False,
     ) -> torch.Tensor:
-        """Attend [B, H_q, N_q, D] queries directly over the persistent NVFP4 KV cache."""
+        """Attend [B, H_q, N_q, D] queries directly over the persistent NVFP4 KV cache.
+
+        Note: Optimized for chunked prefill and batched decode (BM=128 per CTA; no Split-K
+        yet for B=1, N_q=1 decode). FP16 queries are cast through BF16 internally.
+        """
         if self.seqlen == 0:
             raise RuntimeError("OpenVSQAKVCache is empty; call append() or prefill() first.")
         if q.ndim != 4:

@@ -1,6 +1,7 @@
 """CPU-runnable API, torch.library custom_op (meta/FakeTensor), KV-cache, and artifact tests."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -59,12 +60,32 @@ class _MockCPUExt:
 
 
 def test_public_exports_and_custom_op_registration():
-    assert open_vsqa.__version__ == "0.2.1"
+    pyproject_text = (REPO_ROOT / "pyproject.toml").read_text()
+    setup_text = (REPO_ROOT / "setup.py").read_text()
+    m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
+    m_su = re.search(r'version\s*=\s*"([^"]+)"', setup_text)
+    assert m_py is not None and m_su is not None
+    assert open_vsqa.__version__ == m_py.group(1) == m_su.group(1)
     assert open_vsqa.flash_attn_nvfp4 is open_vsqa.attention
     for name in ("attention", "flash_attn_nvfp4", "OpenVSQAKVCache", "load_extension"):
         assert hasattr(open_vsqa, name)
     assert hasattr(torch.ops, "open_vsqa")
     assert hasattr(torch.ops.open_vsqa, "attention")
+
+
+def test_sm120_capability_guard(monkeypatch):
+    # Non-CUDA devices are no-ops for the sm_120 guard
+    open_vsqa._check_sm120_capability(torch.device("cpu"))
+
+    # Blackwell sm_120 (RTX 5090 / RTX PRO 6000) passes
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None: (12, 0))
+    open_vsqa._check_sm120_capability(torch.device("cuda", 0))
+
+    # Datacenter sm_100 (B200) and Hopper sm_90 raise a clear RuntimeError
+    for cap in ((9, 0), (10, 0), (12, 1)):
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None, c=cap: c)
+        with pytest.raises(RuntimeError, match="sm_120"):
+            open_vsqa._check_sm120_capability(torch.device("cuda", 0))
 
 
 @pytest.mark.parametrize(
@@ -229,6 +250,29 @@ def test_kv_cache_validation_and_streaming_accounting_cpu():
     # Exact byte compression: 0.5625 B/elem + 4 KB anchors vs 2.0 B/elem BF16 -> >3.4x smaller
     ratio = cache.bf16_equivalent_bytes() / cache.kv_bytes()
     assert 3.4 < ratio < 3.6, f"Expected ~3.5x KV compression at N=192, got {ratio:.3f}x"
+    assert cache.allocated_bytes() >= cache.kv_bytes()
+
+    # Short initial append warns about BOS-skip threshold (N_k <= 32)
+    short_cache = open_vsqa.OpenVSQAKVCache(1, 4, 128, max_seqlen=128, device="cpu", ext=_MockCPUExt())
+    with pytest.warns(UserWarning, match="BOS-skip"):
+        short_cache.append(
+            torch.randn((1, 4, 1, 128), dtype=torch.bfloat16),
+            torch.randn((1, 4, 1, 128), dtype=torch.bfloat16),
+        )
+
+    # Exception safety: failed quant leaves cache state unmutated
+    class _FailingQuantExt(_MockCPUExt):
+        def open_vsqa_quant_kv_blocks(self, *args, **kwargs):
+            raise RuntimeError("simulated quant failure")
+
+    fail_cache = open_vsqa.OpenVSQAKVCache(1, 4, 128, max_seqlen=128, device="cpu", ext=_FailingQuantExt())
+    with pytest.raises(RuntimeError, match="simulated quant failure"):
+        fail_cache.append(
+            torch.randn((1, 4, 64, 128), dtype=torch.bfloat16),
+            torch.randn((1, 4, 64, 128), dtype=torch.bfloat16),
+        )
+    assert fail_cache.seqlen == 0
+    assert fail_cache.k_mean is None and fail_cache.v_mean is None
 
     # Validation guards on append / attend
     with pytest.raises(ValueError, match="positive"):
