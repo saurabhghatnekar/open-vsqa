@@ -10,6 +10,7 @@ dist/
 papers/
 docs/PAPER_DRAFT.md
 docs/open_vsqa_paper.*
+docs/open_vsqa_icml2027_anon.*
 docs/STUDY_GUIDE.*
 docs/study_guide.*
 .env

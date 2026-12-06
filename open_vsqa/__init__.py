@@ -25,7 +25,7 @@ from typing import Optional
 
 import torch
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 __all__ = ["attention", "flash_attn_nvfp4", "OpenVSQAKVCache", "load_extension", "__version__"]
 
 _EXT_CACHE = None

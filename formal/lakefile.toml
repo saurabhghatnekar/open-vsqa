@@ -1,0 +1,6 @@
+name = "open-vsqa-formal"
+version = "0.2.1"
+defaultTargets = ["OpenVSQAFormal"]
+
+[[lean_lib]]
+name = "OpenVSQAFormal"

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-vsqa"
-version = "0.2.1"
+version = "0.2.2"
 description = "Universal Blackwell (sm_120a) NVFP4 Sparse & Causal Attention and Zero-Offload 14B Video Diffusion Engine"
 readme = "README.md"
 requires-python = ">=3.10"

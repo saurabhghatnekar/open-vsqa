@@ -1,0 +1,62 @@
+{
+  "run_tag": "bf16_sla_480p_s4_seeds1",
+  "generation": [
+    {
+      "shard": 0,
+      "generated": 346,
+      "skipped": 126,
+      "mean_e2e_s": 5.483
+    },
+    {
+      "shard": 1,
+      "generated": 346,
+      "skipped": 126,
+      "mean_e2e_s": 5.525
+    }
+  ],
+  "vbench": {
+    "run_tag": "bf16_sla_480p_s4_seeds1",
+    "num_videos": 944,
+    "dimensions_evaluated": 16,
+    "raw_scores": {
+      "subject_consistency": 0.95787,
+      "background_consistency": 0.95443,
+      "temporal_flickering": 0.98332,
+      "motion_smoothness": 0.97924,
+      "dynamic_degree": 0.70833,
+      "aesthetic_quality": 0.67116,
+      "imaging_quality": 0.70472,
+      "object_class": 0.88845,
+      "multiple_objects": 0.8468,
+      "human_action": 0.88,
+      "color": 0.89985,
+      "spatial_relationship": 0.83853,
+      "scene": 0.36628,
+      "appearance_style": 0.19254,
+      "temporal_style": 0.24336,
+      "overall_consistency": 0.25989
+    },
+    "normalized_pct": {
+      "subject_consistency": 95.07,
+      "background_consistency": 93.83,
+      "temporal_flickering": 95.5,
+      "motion_smoothness": 93.73,
+      "dynamic_degree": 70.83,
+      "aesthetic_quality": 67.12,
+      "imaging_quality": 70.47,
+      "object_class": 88.84,
+      "multiple_objects": 84.68,
+      "human_action": 88.0,
+      "color": 89.98,
+      "spatial_relationship": 83.85,
+      "scene": 36.63,
+      "appearance_style": 67.34,
+      "temporal_style": 66.86,
+      "overall_consistency": 71.4
+    },
+    "dim_errors": {},
+    "quality_score": 84.79,
+    "semantic_score": 75.29,
+    "total_vbench_score": 82.89
+  }
+}

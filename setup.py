@@ -54,7 +54,7 @@ if os.environ.get("OPEN_VSQA_SKIP_CUDA_BUILD", "0") != "1":
 
 setup(
     name="open-vsqa",
-    version="0.2.1",
+    version="0.2.2",
     packages=find_packages(include=["open_vsqa*"]),
     ext_modules=ext_modules,
     cmdclass=cmdclass,

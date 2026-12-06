@@ -245,7 +245,8 @@ def generate_vbench_shard(
 
     cfg_map = {
         "bf16_sla":         ("sparse_bf16", 5, None),
-        "vsqa_v5_all":      ("vsqa",        5, None),
+        "vsqa_v7_all":      ("vsqa",        5, None),
+        "vsqa_v5_all":      ("vsqa",        5, None),  # legacy alias for vsqa_v7 (variant 5)
         "hybrid_s4_last10": ("vsqa",        5, {num_steps - 1: ("vsqa", 30)}),
         "hybrid_s4_last20": ("vsqa",        5, {num_steps - 1: ("vsqa", 20)}),
     }
