@@ -1089,8 +1089,8 @@
             <option value="720p">720p Cinema HD (7.31s 3-step · 9.63s 4-step)</option>
           </select>
           <select id="steps-select" title="Denoising Steps">
-            <option value="4" selected>4 Steps · Max Quality (1.40× RT @ 480p)</option>
-            <option value="3">3 Steps · Turbo (1.83× RT @ 480p · 7.31s @ 720p)</option>
+            <option value="4" selected>4 Steps · Max Sharpness (Hybrid S4-L10 · 83.13% VBench · 1.30× RT)</option>
+            <option value="3">3 Steps · Turbo (100% NVFP4 · 1.83× RT @ 480p · 7.31s @ 720p)</option>
           </select>
           <button id="btn-start" class="primary">&#9654; Watch Episode</button>
           <button id="btn-pause" class="secondary" style="display:none;">Pause</button>
@@ -1956,6 +1956,7 @@
                 prompt: next.prompt,
                 resolution: res,
                 num_steps: steps,
+                hybrid_sharpness: steps === 4,
                 seed: next.seed || (Math.floor(Math.random() * 899999) + 100000)
               })
             });
@@ -2593,8 +2594,8 @@
         paceState.phase = "vsqa"; paceState.vsqaLive = true; renderPaceBars();
         const mVsqa = await runSingleSide(
           "vsqa",
-          `Open-VSQA v7 sm_120a (${spPct}% sparse NVFP4)`,
-          { ...baseReq, attn_mode: "vsqa", use_dense_attn: false },
+          `Open-VSQA v7 sm_120a (${spPct}% sparse${baseReq.num_steps === 4 ? " · Hybrid S4-L10" : " NVFP4"})`,
+          { ...baseReq, attn_mode: "vsqa", use_dense_attn: false, hybrid_sharpness: baseReq.num_steps === 4 },
           tV, phV, vidV, "cv"
         );
 

@@ -4,7 +4,14 @@
 
 `open-vsqa` is an Apache-2.0, `pip`-installable CUDA/PTX library and 14B video diffusion engine built natively for NVIDIA Blackwell (`sm_120a` — `RTX 5090` and `RTX PRO 6000`). Using hand-tuned `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` kernels (`0 B` register spills across all `d=128` and `d=64` P64/causal kernels; `8 B` stack on `d=64` non-causal P16; only `1.1%` quantization overhead at 128K) paired with **$O(H_{kv}d)$ Dual-Invariant `Smooth-K` + Register-Fused `Smooth-V`**, exact power-of-2 `UE4M3` probability scaling (`1536 = 6 × 256`), and K-only BOS-skip centering (formally verified in zero-`sorry` Lean 4 in [formal/](formal/)), `Open-VSQA` sweeps **NVIDIA `cuDNN 9.19.0` Blackwell SDPA**, **PyTorch BF16 FA2**, official **SageAttention2++ (INT8/FP8)**, and official **SageAttention3 (FP4)** across **all 9/9 standalone workloads (`d=64` & `d=128`, causal & bidirectional)** under strict 256 MB L2-flushed 3-permutation timing — while eliminating `SageAttention3`'s $\Omega(BHN^2/B_M)$ FP32 $\delta_s$ memory wall (`17.6×` lower workspace VRAM at 128K: `1,456` vs. `25,608 MB`; zero 32 GB OOMs; zero CUTLASS TMA `XID 13` crashes).
 
-![128K Causal LLM Throughput & O(Hd) vs O(N^2) Memory Wall](docs/figures/fig5_llm_128k_and_vram.png)
+## Self-Rendering Live Episode Demo (`JETSTREAM` · 1× Blackwell GPU)
+
+Recorded live on **1× Blackwell `RTX PRO 6000`** (`LightWan2.2-A14B` NVFP4 + `Open-VSQA v7` `sm_120a`, `480p`, 4 steps, `~2.70s` per `3.81s` scene = **`1.41×` real-time**, **`0` rebuffers**, **`GPU Buffer: 1–2 scenes ahead`**, with live Bandersnatch story steering into *Scene #16: Rooftop Drone Ambush*):
+
+![JETSTREAM Live Self-Rendering Episode Demo on 1x Blackwell GPU](docs/jetstream_live_demo.gif)
+
+- **Full-Resolution Recording (`1280×800` H.264):** [docs/jetstream_live_demo.mp4](docs/jetstream_live_demo.mp4)
+- **Self-Host Your Own Private Instance on Modal (1× Blackwell GPU):** `modal deploy modal_stream_app.py` *(public endpoint kept offline to prevent GPU abuse; instant CPU frontend + `RTX-PRO-6000` worker with `scaledown_window=120`)*.
 
 ---
 
@@ -60,6 +67,8 @@ Every measurement includes **end-to-end online `Smooth-K/V` + NVFP4 quantization
 
 - **Mean-Removed AC Accuracy under `+10×` DC Outliers (`N=1,024`, [docs/rigorous_audit_v02.json](docs/rigorous_audit_v02.json)):** Subtracting $\mu_V$ so large DC norms cannot mask attention error, **4-bit `Open-VSQA (P16)` beats 8-bit `SageAttention2++` by `1.7–2.2×` lower AC relative $L_2$ error** (`0.211` vs. `0.357` causal `d=128`; `0.406` vs. `0.803` bidir `d=128`; `0.407` vs. `0.915` bidir `d=64`) and beats `SageAttention3` by **`16–88×`** (`18.595` causal, `cos = 0.042`).
 - **Zero-Mean Gaussian Accuracy Floor (`N=1,024`):** Without DC channel bias, 4-bit FP4 carries an inherent `0.171–0.191` relative $L_2$ noise floor (`Open-VSQA P16`: `cos = 0.982–0.985`, matching `Sage3` `0.188–0.192` bidir), compared to `0.034–0.038` (`cos = 0.9993–0.9994`) for 8-bit `SageAttention2++`.
+
+![128K Causal LLM Throughput & O(Hd) vs O(N^2) Memory Wall](docs/figures/fig5_llm_128k_and_vram.png)
 
 ### 2. Real-Prose 128K LLMs & Streaming `OpenVSQAKVCache` (`100%` Layers FP4)
 
@@ -142,19 +151,4 @@ Combining `Open-VSQA v7` (`933.7 TFLOPS` dense / `898.3 TFLOPS` 90% sparse on PR
 - `formal/` — Standalone zero-`sorry`, zero-axiom **Lean 4 formal verification** (`UE4M3AndE2M1.lean`, `SmoothKV.lean`, `KVCacheSafety.lean`) proving `UE4M3` monotonicity & `P_SCALE_BOOST = 1536` (`0x78`) exactness, arbitrary-anchor `Smooth-K/V` invariance, and `OpenVSQAKVCache` prefix immutability & exact `32/9 ≈ 3.5556×` compression.
 - `modal_icml_baselines.py`, `modal_icml_llm_eval.py`, `modal_rigorous_audit.py` & `modal_vbench_official.py` — Reproducible `cuDNN 9.19.0` / roofline audit, FULL `lm-eval` + 48-trial `RULER` + Adaptive `Smooth-V` suite, L2-flushed 3-permutation audit (`--pytest-only` for fast Blackwell CI), and matched 3-way official 16-dimension VBench runner.
 - `scripts/human_ab_study.py` & `modal_human_ab_app.py` — Double-blind human A/B video preference server & exact binomial analyzer.
-- `docs/*.json` & `docs/figures/` — Complete raw benchmark JSONs and reproducible publication figures.
-
----
-
-## Self-Rendering Live Episode Demo (`JETSTREAM` UI)
-
-Recorded live on **1× Blackwell `RTX PRO 6000`** (`LightWan2.2-A14B` NVFP4 + `Open-VSQA v7` `sm_120a`, `480p`, 4 steps, `~2.70s` per `3.81s` scene = **`1.41×` real-time**, **`0` rebuffers**, `GPU Buffer: 1–2 scenes ahead`, with live interactive Bandersnatch story steering into *Scene #16: Rooftop Drone Ambush*):
-
-![JETSTREAM Live Self-Rendering Episode Demo on 1x Blackwell GPU](docs/jetstream_live_demo.gif)
-
-- **Full-Resolution Recording (`1280×800` H.264):** [docs/jetstream_live_demo.mp4](docs/jetstream_live_demo.mp4)
-- **Self-Host Your Own Private Instance on Modal (1× Blackwell GPU):**
-  ```bash
-  modal deploy modal_stream_app.py
-  ```
-  *(Public unauthenticated endpoint intentionally taken offline to prevent GPU abuse; `modal_stream_app.py` splits an instant CPU frontend from the `RTX-PRO-6000` worker with `scaledown_window=120`.)*
+- `docs/*.json`, `docs/figures/`, `docs/jetstream_live_demo.{gif,mp4}` — Complete raw benchmark JSONs, publication figures, and live Blackwell streaming demo recordings.
