@@ -40,7 +40,7 @@
     "jetdiffusion_rtx5090_13b_480p_sp90_attn_ms": 0.944,
     "open_vsqa_rtx5090_720p_3step_e2e_s": 7.995,
     "open_vsqa_rtx5090_720p_4step_e2e_s": 10.595,
-    "open_vsqa_pro6000_720p_3step_e2e_s": 7.31,
+    "open_vsqa_pro6000_720p_3step_e2e_s": 7.259,
     "clip_realtime_threshold_s": 4.8125,
     "b200_silicon_rooflines_720p_sp90_ms": {
       "pure_4x_tcgen05_mma_pipelined_ms": 1.546,

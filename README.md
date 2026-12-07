@@ -102,7 +102,8 @@ Combining `Open-VSQA` (`sm_120a` `v7` on RTX 5090 / PRO 6000; native `sm_100a` `
 | Dense BF16 FA2 | PRO 6000 (96G) | 720p / 3 | Yes | `52.08 s` | `52.48 s` | Baseline (`1.0×`) |
 | Official `SageAttention3` (FP4 Dense) | PRO 6000 (96G) | 720p / 3 | Yes | `30.38 s` | `30.78 s` | `1.71×` |
 | Fair Native Triton BF16 SLA (`90%` sp.) | PRO 6000 (96G) | 720p / 3 | Yes | `15.04 s` | `15.44 s` | `3.40×` |
-| **`Open-VSQA v7` (`sm_120a`, Zero-Offload)** | **PRO 6000 (96G)** | **720p / 3** | **Yes** | **`7.12 s`** | **`7.52 s`** (`7.31s` PT2.15) | **`4.09×` vs. Sage3 · `2.11×` DiT vs. Triton** |
+| **`Open-VSQA v7` + `dit_ops` v3 (`sm_120a`)** | **PRO 6000 (96G)** | **720p / 3** | **Yes** | **`6.87 s`** *(prev `7.12 s`)* | **`7.259 s`** *(4-step: `9.61 s`)* | **`4.24×` vs. Sage3 · `2.19×` DiT vs. Triton · `1.60×` vs. Jet 5090** |
+| **`Open-VSQA v7` + `dit_ops` v3 (`sm_120a`)** | **PRO 6000 (96G)** | **480p / 4 / 3** | **Yes** | `2.56 / 1.92 s` | **`2.693 / 2.053 s`** | **`1.42×` / `1.86×` real-time (`22.7–29.7 fps`)** |
 | Official `SageAttention3` (FP4 Dense) | RTX 5090 (32G) | 720p / 3 | **OOM** | *OOMs even w/ UMT5 evicted (`+6.87 GiB` $\delta_s$)* | — | Fails on 32 GB |
 | Fair Native Triton BF16 SLA (`90%` sp.) | RTX 5090 (32G) | 720p / 3 | No (evict) | `17.41 s` | `17.88 s`* | Required evicting UMT5 |
 | JetDiffusion (Closed SOTA, Table 8) | RTX 5090 (32G) | 720p / 3 | — | — | `11.64 s` | Closed reference |
