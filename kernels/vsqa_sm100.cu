@@ -1,26 +1,28 @@
 // ============================================================================
-// Open-VSQA SM100 v9 (NVIDIA B200 / GB200 / GB300):
-//   2-CTA/SM Zero-bar.sync 4-Stage-P Warp-Specialized tcgen05 NVFP4 Attention
-//   (192 Threads/CTA x 2 CTAs/SM, 256 TMEM Cols + relinquish_alloc_permit,
-//    BN=64, 4-Stage smem_P[4] Zero wait_pv2, 8.75-bit Exact UE4M3 Headroom,
-//    Block-16 P-Scale Default Overlapping FMNMX with MUFU.EX2!)
+// Open-VSQA SM100 v10 (NVIDIA B200 / GB200 / GB300):
+//   128-Reg 2-CTA/SM Dual-Pipe Hybrid (MUFU.EX2 + FMA+LEA) Warp-Specialized
+//   tcgen05 NVFP4 Sparse Attention
+//   (192 Threads/CTA x 2 Runtime CTAs/SM via tcgen05.relinquish_alloc_permit,
+//    256 TMEM Cols, 128 Regs / 0 B Stack / 0 B Spills, BN=64, 4-Stage smem_P[4]
+//    Zero wait_pv2, Hoisted Warp Rescale Vote, 9.75-bit Exact UE4M3 Headroom!)
 // ============================================================================
-// Key architectural breakthroughs (v1 -> v9 hill-climbing on NVIDIA B200):
-//   1. True 2-CTA/SM Occupancy (192 th, 256 TMEM cols + relinquish_alloc_permit,
-//      66 KB SMEM -> 132 KB <= 228 KB, 146 regs <= 168, 0 B stack / 0 B spills).
-//   2. ZERO bar.sync in Main Loop: Single 128-th WG0 owns all 64 keys in regs.
-//   3. ZERO wait_pv2 via 4-Stage smem_P[4] + smem_p_sf[4]:
-//      By transitivity (PV(k-4) -> Warp 4 KV(k) -> Warp 5 QK(k) -> WG0 Softmax(k)),
-//      smem_P[k&3] is mathematically guaranteed free with zero mbarrier wait!
-//   4. Fast QK Critical Path + Single Unified mbar_pv_done[4]:
-//      Moves tcgen05.cp(v0_sf) out of QK into PV and replaces 2 commits with 1.
-//   5. 8.75-bit Exact UE4M3 Headroom Lazy Rescale (P_SCALE_BOOST = 6.0f):
-//      Base P_sf = 1.0 gives 9 bits downward + 8.75 bits upward (430.5 <= 448.0)
-//      exact UE4M3 headroom, eliminating >95% of warp-wide TMEM O rescales
-//      with 2x tcgen05_ld/st_x64 fallback and identical full_cos = 0.999993.
-//   6. Block-16 P-Scale Default (P_SCALE_MODE = 16):
-//      4x finer UE4M3 scale granularity (higher ac_cos = 0.9772 vs 0.9747) AND
-//      faster because 16-key max trees overlap FMNMX with MUFU.EX2!
+// Key architectural breakthroughs (v1 -> v10 hill-climbing on NVIDIA B200):
+//   1. Exact 128-Reg SMSP Register-Partition Fit (__launch_bounds__(256, 2) on
+//      192-thread CTAs + 4x tcgen05_ld/st_x32 rescale): eliminates v9's 146-reg
+//      cliff so 2 runtime CTAs/SM fit inside 4 warps/SMSP x 128r x 32 = 16,384
+//      with 0 B stack / 0 B spills!
+//   2. Dual-Pipe Hybrid MUFU.EX2 + Pure FMA+LEA exp2 (54/64 SFU + 10/64 FMA+LEA
+//      for P64; 56/64 SFU + 8/64 FMA+LEA for P16): exploits 0x4B400000 << 23 == 0
+//      with degree-2 minimax poly (0.56% max rel err, 20x tighter than E2M1) to
+//      fill idle FMA issue slots during the 7-cycle MUFU.EX2 shadow on B200!
+//   3. Hoisted Warp Rescale Vote BEFORE smem_P[cur] + fence.proxy.async:
+//      eliminates 0.44 ms of phantom post-fence warp-sync stall on steady blocks.
+//   4. ZERO bar.sync & ZERO wait_pv2 in Main Loop: single 128-th WG0 owns all
+//      64 keys in registers; 4-stage smem_P[4] + smem_p_sf[4] guarantees P slot
+//      reuse by transitivity (PV(k-4) -> Warp 4 KV(k) -> Warp 5 QK(k) -> WG0).
+//   5. 9.75-bit Exact UE4M3 Headroom Lazy Rescale (P_SCALE_BOOST = 3.0f):
+//      base P_sf = 0.5 gives 8 bits downward + 9.75 bits upward (430.5 <= 448.0)
+//      exact UE4M3 headroom, slashing worst-case rescales with full_cos >= 0.99999.
 // ============================================================================
 
 #include <torch/extension.h>
@@ -38,9 +40,9 @@ namespace open_vsqa_sm100 {
 
 constexpr float LOG2E             = 1.4426950408889634f;
 constexpr float LOG2_6            = 2.584962500721156f;
-constexpr float P_SCALE_BOOST     = 6.0f;             // base P_sf = 1.0 -> 9b below + 8.75b above (430.5 <= 448)
-constexpr float P_SCALE_INV       = 1.0f / 6.0f;
-constexpr float LAZY_RESCALE_BITS = 8.75f;
+constexpr float P_SCALE_BOOST     = 3.0f;             // base P_sf = 0.5 -> 8b below + 9.75b above (430.5 <= 448)
+constexpr float P_SCALE_INV       = 1.0f / 3.0f;
+constexpr float LAZY_RESCALE_BITS = 9.75f;
 constexpr int   TMA_STAGE_BYTES   = 2 * 2048 + 4096;  // 8,192 bytes (3x 2D TMA: K0, K1, V0)
 constexpr int   NUM_STAGES        = 4;
 
@@ -92,8 +94,21 @@ __device__ __forceinline__ float ue4m3_to_f32(uint8_t b) {
 
 __device__ __forceinline__ float fast_ex2(float x) {
     float r;
-    asm("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(r) : "f"(x));
+    asm volatile("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(r) : "f"(x));
     return r;
+}
+
+// Pure FMA+LEA exp2(x) for x <= LOG2_6 (zero SFU/XU/F2I contention!):
+// Exploits IEEE-754 magic 1.5*2^23 = 0x4B400000 where (0x4B400000 << 23) == 0,
+// so (__float_as_int(z) << 23) produces exact (n << 23) in signed 32-bit math!
+// Degree-2 minimax polynomial on [-0.5, 0.5]: max rel error 0.56% (20x tighter than E2M1).
+__device__ __forceinline__ float ex2_fma_lea(float x) {
+    float xc = fmaxf(x, -24.0f);
+    float z  = __fadd_rn(xc, 12582912.0f);
+    float n  = __fadd_rn(z, -12582912.0f);
+    float f  = __fadd_rn(xc, -n);
+    float p  = __fmaf_rn(__fmaf_rn(0.241484f, f, 0.695557f), f, 0.998516f);
+    return __int_as_float(__float_as_int(p) + (__float_as_int(z) << 23));
 }
 
 __device__ __forceinline__ int64_t swizzle_32_4_4_offset_sm100(int row, int k_blk, int k_tiles) {
@@ -220,13 +235,28 @@ __device__ __forceinline__ void tcgen05_ld_x64(float out[64], uint32_t tmem_col)
     );
 }
 
-__device__ __forceinline__ void tcgen05_st_x64(uint32_t tmem_col, const float in[64]) {
+__device__ __forceinline__ void tcgen05_ld_x32(float out[32], uint32_t tmem_col) {
     asm volatile(
-        "tcgen05.st.sync.aligned.32x32b.x64.b32 [%0], "
+        "tcgen05.ld.sync.aligned.32x32b.x32.b32 "
+        "{%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,"
+        "%16,%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31}, [%32];\n"
+        : "=f"(out[0]),  "=f"(out[1]),  "=f"(out[2]),  "=f"(out[3]),
+          "=f"(out[4]),  "=f"(out[5]),  "=f"(out[6]),  "=f"(out[7]),
+          "=f"(out[8]),  "=f"(out[9]),  "=f"(out[10]), "=f"(out[11]),
+          "=f"(out[12]), "=f"(out[13]), "=f"(out[14]), "=f"(out[15]),
+          "=f"(out[16]), "=f"(out[17]), "=f"(out[18]), "=f"(out[19]),
+          "=f"(out[20]), "=f"(out[21]), "=f"(out[22]), "=f"(out[23]),
+          "=f"(out[24]), "=f"(out[25]), "=f"(out[26]), "=f"(out[27]),
+          "=f"(out[28]), "=f"(out[29]), "=f"(out[30]), "=f"(out[31])
+        : "r"(tmem_col) : "memory"
+    );
+}
+
+__device__ __forceinline__ void tcgen05_st_x32(uint32_t tmem_col, const float in[32]) {
+    asm volatile(
+        "tcgen05.st.sync.aligned.32x32b.x32.b32 [%0], "
         "{%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,"
-        "%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31,%32,"
-        "%33,%34,%35,%36,%37,%38,%39,%40,%41,%42,%43,%44,%45,%46,%47,%48,"
-        "%49,%50,%51,%52,%53,%54,%55,%56,%57,%58,%59,%60,%61,%62,%63,%64};\n"
+        "%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31,%32};\n"
         :: "r"(tmem_col),
            "f"(in[0]),  "f"(in[1]),  "f"(in[2]),  "f"(in[3]),
            "f"(in[4]),  "f"(in[5]),  "f"(in[6]),  "f"(in[7]),
@@ -235,21 +265,13 @@ __device__ __forceinline__ void tcgen05_st_x64(uint32_t tmem_col, const float in
            "f"(in[16]), "f"(in[17]), "f"(in[18]), "f"(in[19]),
            "f"(in[20]), "f"(in[21]), "f"(in[22]), "f"(in[23]),
            "f"(in[24]), "f"(in[25]), "f"(in[26]), "f"(in[27]),
-           "f"(in[28]), "f"(in[29]), "f"(in[30]), "f"(in[31]),
-           "f"(in[32]), "f"(in[33]), "f"(in[34]), "f"(in[35]),
-           "f"(in[36]), "f"(in[37]), "f"(in[38]), "f"(in[39]),
-           "f"(in[40]), "f"(in[41]), "f"(in[42]), "f"(in[43]),
-           "f"(in[44]), "f"(in[45]), "f"(in[46]), "f"(in[47]),
-           "f"(in[48]), "f"(in[49]), "f"(in[50]), "f"(in[51]),
-           "f"(in[52]), "f"(in[53]), "f"(in[54]), "f"(in[55]),
-           "f"(in[56]), "f"(in[57]), "f"(in[58]), "f"(in[59]),
-           "f"(in[60]), "f"(in[61]), "f"(in[62]), "f"(in[63])
+           "f"(in[28]), "f"(in[29]), "f"(in[30]), "f"(in[31])
         : "memory"
     );
 }
 
 // 9.5 KB/stage x 4 + 4-stage smem_P[4] = ~66 KB/CTA -> 2 CTAs/SM = 132 KB << 228 KB!
-struct alignas(128) SM100KV64StageV9 {
+struct alignas(128) SM100KV64StageV10 {
     uint8_t  k0_fp4[64 * 32];     // 2048B (SWIZZLE_32B via 2D TMA)
     uint8_t  k1_fp4[64 * 32];     // 2048B (SWIZZLE_32B via 2D TMA)
     uint8_t  v0_fp4[128 * 32];    // 4096B (SWIZZLE_32B via 2D TMA)
@@ -258,11 +280,11 @@ struct alignas(128) SM100KV64StageV9 {
     uint32_t v0_sf_32x4[128];     // 512B  (128-row SfAtom)
 };
 
-struct alignas(128) SM100BN64SmemV9 {
+struct alignas(128) SM100BN64SmemV10 {
     uint8_t  smem_Q0[128 * 32];
     uint8_t  smem_Q1[128 * 32];
     uint8_t  smem_P[NUM_STAGES][128 * 32];
-    SM100KV64StageV9 stages[NUM_STAGES];
+    SM100KV64StageV10 stages[NUM_STAGES];
     alignas(128) uint32_t smem_q0_sf[128];
     alignas(128) uint32_t smem_q1_sf[128];
     alignas(128) uint32_t smem_p_sf[NUM_STAGES][128];
@@ -276,11 +298,13 @@ struct alignas(128) SM100BN64SmemV9 {
 };
 
 // ============================================================================
-// OPEN-VSQA SM100 v9: 2-CTA/SM BN=64 ZERO-BAR.SYNC ZERO-WAIT_PV2 KERNEL
+// OPEN-VSQA SM100 v10: 128-REG 2-CTA/SM DUAL-PIPE HYBRID KERNEL
+//   __launch_bounds__(256, 2) launched with 192 threads -> caps regs at 128
+//   with 0 B stack / 0 B spills for exact 4-warp/SMSP x 128r = 16,384 fit!
 // ============================================================================
 template <bool FUSED_QUANT_OUT, int P_SCALE_MODE>
-__global__ void __launch_bounds__(192, 2)
-vsqa_sm100_bn64_v9_2cta_kernel(
+__global__ void __launch_bounds__(256, 2)
+vsqa_sm100_bn64_v10_2cta_kernel(
     const __grid_constant__ CUtensorMap tma_K,
     const __grid_constant__ CUtensorMap tma_V,
     const uint8_t* __restrict__ Q_fp4,
@@ -302,7 +326,7 @@ vsqa_sm100_bn64_v9_2cta_kernel(
     const int lane  = tid & 31;    // 0..31
 
     extern __shared__ uint8_t dyn_smem[];
-    SM100BN64SmemV9& sm = *reinterpret_cast<SM100BN64SmemV9*>(dyn_smem);
+    SM100BN64SmemV10& sm = *reinterpret_cast<SM100BN64SmemV10*>(dyn_smem);
 
     if (tid == 0) {
         #pragma unroll
@@ -357,7 +381,7 @@ vsqa_sm100_bn64_v9_2cta_kernel(
 
         auto issue_k_tma_and_sf = [&](int k_idx, int st_i) {
             const int64_t ka = bh_k_base + sel_ptr[k_idx];
-            SM100KV64StageV9& st = sm.stages[st_i];
+            SM100KV64StageV10& st = sm.stages[st_i];
             if (lane == 0) {
                 uint32_t mb = mb_tma0 + st_i * 8;
                 mbar_arrive_expect_tx(mb, TMA_STAGE_BYTES);
@@ -424,10 +448,9 @@ vsqa_sm100_bn64_v9_2cta_kernel(
             tcgen05_cp_32x128b_warpx4(tmem_sfa_q0, make_sdesc_sf_32x128b(static_cast<uint32_t>(__cvta_generic_to_shared(sm.smem_q0_sf))));
             tcgen05_cp_32x128b_warpx4(tmem_sfa_q1, make_sdesc_sf_32x128b(static_cast<uint32_t>(__cvta_generic_to_shared(sm.smem_q1_sf))));
 
-            // Fast QK critical path: only k0_sf + k1_sf copied here (v0_sf moved to PV!)
             auto issue_qk = [&](int k_idx) {
                 int st_i = k_idx & 3;
-                const SM100KV64StageV9& st = sm.stages[st_i];
+                const SM100KV64StageV10& st = sm.stages[st_i];
                 uint32_t col_k0 = tmem_sfb_base + st_i * 12 + 0;
                 uint32_t col_k1 = tmem_sfb_base + st_i * 12 + 4;
                 tcgen05_cp_32x128b_warpx4(col_k0, make_sdesc_sf_32x128b(static_cast<uint32_t>(__cvta_generic_to_shared(st.k0_sf_32x4))));
@@ -469,7 +492,8 @@ vsqa_sm100_bn64_v9_2cta_kernel(
         }
     } else {
         // ====================================================================
-        // ROLE 1 (WARPS 0..3, WG0): ZERO-BAR.SYNC, ZERO-WAIT_PV2 SOFTMAX
+        // ROLE 1 (WARPS 0..3, WG0): DUAL-PIPE HYBRID (MUFU.EX2 + FMA+LEA)
+        //   ZERO-BAR.SYNC, ZERO-WAIT_PV2, HOISTED RESCALE VOTE SOFTMAX!
         // ====================================================================
         const int row = tid; // 0..127
         const int sf_dst = (row & 31) * 4 + (row >> 5);
@@ -493,24 +517,23 @@ vsqa_sm100_bn64_v9_2cta_kernel(
             asm volatile("tcgen05.fence::before_thread_sync;\n" ::: "memory");
             if (lane == 0) mbar_arrive(mb_sf); // Warp 5 IMMEDIATELY starts QK(k+1)!
 
-            // 2. Register-Local Softmax + E2M1 Pack (ZERO bar.sync, ZERO SMEM exchange!)
+            // 2. Register-Local Dual-Pipe Softmax + E2M1 Pack (ZERO bar.sync, ZERO SMEM exchange!)
             uint32_t p_words[8];
             float alpha = 1.0f;
             bool did_update = false;
+            bool warp_needs_rescale = false;
             uint32_t p_sf_u32 = 0u;
 
             if constexpr (P_SCALE_MODE == 16) {
-                // Default: 16-key sub-blocks -> 4x finer UE4M3 scale + overlaps FMNMX with MUFU.EX2!
+                // Block-16 P-scale: 4x finer UE4M3 scale + Dual-Pipe 56/64 MUFU.EX2 + 8/64 FMA+LEA!
                 float mb[4], sum16[4];
                 float mt = -1e20f;
                 #pragma unroll
                 for (int kb = 0; kb < 4; ++kb) {
                     const float* src16 = s64 + kb * 16;
-                    float m0 = fmaxf(fmaxf(src16[0], src16[1]), fmaxf(src16[2], src16[3]));
-                    float m1 = fmaxf(fmaxf(src16[4], src16[5]), fmaxf(src16[6], src16[7]));
-                    float m2 = fmaxf(fmaxf(src16[8], src16[9]), fmaxf(src16[10], src16[11]));
-                    float m3 = fmaxf(fmaxf(src16[12], src16[13]), fmaxf(src16[14], src16[15]));
-                    float mx = fmaxf(fmaxf(m0, m1), fmaxf(m2, m3));
+                    float mx = -1e20f;
+                    #pragma unroll
+                    for (int j = 0; j < 16; ++j) mx = fmaxf(mx, src16[j]);
                     mb[kb] = mx;
                     mt = fmaxf(mt, mx);
                     float nb = __fmaf_rn(-mx, sm_scale_log2, LOG2_6);
@@ -524,9 +547,9 @@ vsqa_sm100_bn64_v9_2cta_kernel(
                         float v4 = fast_ex2(__fmaf_rn(src16[h*8+4], sm_scale_log2, nb));
                         float v5 = fast_ex2(__fmaf_rn(src16[h*8+5], sm_scale_log2, nb));
                         float v6 = fast_ex2(__fmaf_rn(src16[h*8+6], sm_scale_log2, nb));
-                        float v7 = fast_ex2(__fmaf_rn(src16[h*8+7], sm_scale_log2, nb));
-                        sm16 += (v0+v1+v2+v3) + (v4+v5+v6+v7);
-                        p_words[kb*2+h] = pack8_e2m1(v0, v1, v2, v3, v4, v5, v6, v7);
+                        float v7 = ex2_fma_lea(__fmaf_rn(src16[h*8+7], sm_scale_log2, nb));
+                        sm16 += (v0 + v1 + v2 + v3) + (v4 + v5 + v6 + v7);
+                        p_words[kb * 2 + h] = pack8_e2m1(v0, v1, v2, v3, v4, v5, v6, v7);
                     }
                     sum16[kb] = sm16;
                 }
@@ -538,6 +561,8 @@ vsqa_sm100_bn64_v9_2cta_kernel(
                     l_row *= alpha;
                     did_update = true;
                 }
+                // Hoist warp vote BEFORE smem_P + fence.proxy.async (eliminates post-fence stall!)
+                warp_needs_rescale = (k > 0) && __any_sync(0xffffffffu, did_update);
                 #pragma unroll
                 for (int kb = 0; kb < 4; ++kb) {
                     float pm_d6 = fast_ex2(__fmaf_rn(mb[kb] - m_row, sm_scale_log2, -LOG2_6));
@@ -545,15 +570,10 @@ vsqa_sm100_bn64_v9_2cta_kernel(
                     p_sf_u32 |= (static_cast<uint32_t>(f32_to_ue4m3(pm_d6 * P_SCALE_BOOST)) << (kb * 8));
                 }
             } else {
-                float m0 = -1e20f, m1 = -1e20f, m2 = -1e20f, m3 = -1e20f;
+                // Block-64 P-scale: Dual-Pipe 54/64 MUFU.EX2 + 10/64 FMA+LEA (peak throughput!)
+                float mt = -1e20f;
                 #pragma unroll
-                for (int j = 0; j < 16; ++j) {
-                    m0 = fmaxf(m0, s64[j * 4 + 0]);
-                    m1 = fmaxf(m1, s64[j * 4 + 1]);
-                    m2 = fmaxf(m2, s64[j * 4 + 2]);
-                    m3 = fmaxf(m3, s64[j * 4 + 3]);
-                }
-                float mt = fmaxf(fmaxf(m0, m1), fmaxf(m2, m3));
+                for (int j = 0; j < 64; ++j) mt = fmaxf(mt, s64[j]);
                 if (k == 0) {
                     m_row = mt;
                 } else if ((mt - m_row) * sm_scale_log2 > LAZY_RESCALE_BITS) {
@@ -562,24 +582,27 @@ vsqa_sm100_bn64_v9_2cta_kernel(
                     l_row *= alpha;
                     did_update = true;
                 }
+                // Hoist warp vote BEFORE exp2/smem_P + fence.proxy.async!
+                warp_needs_rescale = (k > 0) && __any_sync(0xffffffffu, did_update);
                 float nb = __fmaf_rn(-mt, sm_scale_log2, LOG2_6);
-                float sum0 = 0.0f, sum1 = 0.0f;
+                float sum_k = 0.0f;
                 #pragma unroll
                 for (int g = 0; g < 8; ++g) {
+                    const bool extra_fma = ((g & 3) == 0); // 8 + 2 = 10/64 FMA+LEA, 54/64 MUFU.EX2
                     float v0 = fast_ex2(__fmaf_rn(s64[g*8+0], sm_scale_log2, nb));
                     float v1 = fast_ex2(__fmaf_rn(s64[g*8+1], sm_scale_log2, nb));
                     float v2 = fast_ex2(__fmaf_rn(s64[g*8+2], sm_scale_log2, nb));
-                    float v3 = fast_ex2(__fmaf_rn(s64[g*8+3], sm_scale_log2, nb));
+                    float v3 = extra_fma ? ex2_fma_lea(__fmaf_rn(s64[g*8+3], sm_scale_log2, nb))
+                                         : fast_ex2(__fmaf_rn(s64[g*8+3], sm_scale_log2, nb));
                     float v4 = fast_ex2(__fmaf_rn(s64[g*8+4], sm_scale_log2, nb));
                     float v5 = fast_ex2(__fmaf_rn(s64[g*8+5], sm_scale_log2, nb));
                     float v6 = fast_ex2(__fmaf_rn(s64[g*8+6], sm_scale_log2, nb));
-                    float v7 = fast_ex2(__fmaf_rn(s64[g*8+7], sm_scale_log2, nb));
-                    sum0 += (v0 + v1) + (v2 + v3);
-                    sum1 += (v4 + v5) + (v6 + v7);
+                    float v7 = ex2_fma_lea(__fmaf_rn(s64[g*8+7], sm_scale_log2, nb));
+                    sum_k += (v0 + v1 + v2 + v3) + (v4 + v5 + v6 + v7);
                     p_words[g] = pack8_e2m1(v0, v1, v2, v3, v4, v5, v6, v7);
                 }
                 float pm_d6 = fast_ex2(__fmaf_rn(mt - m_row, sm_scale_log2, -LOG2_6));
-                l_row += pm_d6 * (sum0 + sum1);
+                l_row += pm_d6 * sum_k;
                 p_sf_u32 = static_cast<uint32_t>(f32_to_ue4m3(pm_d6 * P_SCALE_BOOST)) * 0x01010101u;
             }
 
@@ -591,19 +614,19 @@ vsqa_sm100_bn64_v9_2cta_kernel(
             sm.smem_p_sf[cur][sf_dst] = p_sf_u32;
             asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
 
-            // 4. Ultra-rare Exact O-Rescale (ONLY > +8.75-bit m_row jump!) via 2x tcgen05_ld/st_x64
-            if (k > 0 && __any_sync(0xffffffffu, did_update)) {
+            // 4. Ultra-rare Exact O-Rescale (ONLY > +9.75-bit m_row jump!) via 4x tcgen05_ld/st_x32 (128-reg safe!)
+            if (warp_needs_rescale) {
                 int km1 = k - 1;
                 mbar_wait_parity(mb_pvd0 + (km1 & 3) * 8, static_cast<uint32_t>((km1 >> 2) & 1));
                 asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
                 #pragma unroll
-                for (int blk = 0; blk < 2; ++blk) {
-                    float tmp[64];
-                    tcgen05_ld_x64(tmp, tmem_O + blk * 64);
+                for (int blk = 0; blk < 4; ++blk) {
+                    float tmp[32];
+                    tcgen05_ld_x32(tmp, tmem_O + blk * 32);
                     asm volatile("tcgen05.wait::ld.sync.aligned;\n" ::: "memory");
                     #pragma unroll
-                    for (int j = 0; j < 64; ++j) tmp[j] *= alpha;
-                    tcgen05_st_x64(tmem_O + blk * 64, tmp);
+                    for (int j = 0; j < 32; ++j) tmp[j] *= alpha;
+                    tcgen05_st_x32(tmem_O + blk * 32, tmp);
                 }
                 asm volatile("tcgen05.wait::st.sync.aligned;\n" ::: "memory");
                 asm volatile("tcgen05.fence::before_thread_sync;\n" ::: "memory");
@@ -753,13 +776,13 @@ torch::Tensor vsqa_v6_sla_128x64(
 
     dim3 grid(num_q128, bh);
     auto stream = at::cuda::getCurrentCUDAStream().stream();
-    constexpr size_t smem_b = sizeof(SM100BN64SmemV9);
+    constexpr size_t smem_b = sizeof(SM100BN64SmemV10);
     static bool smem_cfg_bf16 = false;
     if (!smem_cfg_bf16) {
-        cudaFuncSetAttribute(vsqa_sm100_bn64_v9_2cta_kernel<false, 16>, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_b));
+        cudaFuncSetAttribute(vsqa_sm100_bn64_v10_2cta_kernel<false, 16>, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_b));
         smem_cfg_bf16 = true;
     }
-    vsqa_sm100_bn64_v9_2cta_kernel<false, 16><<<grid, 192, smem_b, stream>>>(
+    vsqa_sm100_bn64_v10_2cta_kernel<false, 16><<<grid, 192, smem_b, stream>>>(
         tma_K, tma_V,
         q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
         k_sf.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
@@ -798,15 +821,16 @@ std::vector<torch::Tensor> vsqa_v7_sla_128x64_quant_nvfp4_variant(
 
     dim3 grid(num_q128, bh);
     auto stream = at::cuda::getCurrentCUDAStream().stream();
-    constexpr size_t smem_b = sizeof(SM100BN64SmemV9);
-    // Default (variant != 1): Block-16 P-Scale (faster + higher accuracy!)
+    constexpr size_t smem_b = sizeof(SM100BN64SmemV10);
+    // variant == 1: Block-64 Dual-Pipe (54/64 SFU + 10/64 FMA+LEA, fastest N(0,1) & dense!)
+    // Default (variant != 1): Block-16 Dual-Pipe (56/64 SFU + 8/64 FMA+LEA, 4x finer P-scale!)
     if (variant == 1) {
         static bool smem_cfg_p64 = false;
         if (!smem_cfg_p64) {
-            cudaFuncSetAttribute(vsqa_sm100_bn64_v9_2cta_kernel<true, 64>, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_b));
+            cudaFuncSetAttribute(vsqa_sm100_bn64_v10_2cta_kernel<true, 64>, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_b));
             smem_cfg_p64 = true;
         }
-        vsqa_sm100_bn64_v9_2cta_kernel<true, 64><<<grid, 192, smem_b, stream>>>(
+        vsqa_sm100_bn64_v10_2cta_kernel<true, 64><<<grid, 192, smem_b, stream>>>(
             tma_K, tma_V,
             q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
             k_sf.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
@@ -820,10 +844,10 @@ std::vector<torch::Tensor> vsqa_v7_sla_128x64_quant_nvfp4_variant(
     } else {
         static bool smem_cfg_p16 = false;
         if (!smem_cfg_p16) {
-            cudaFuncSetAttribute(vsqa_sm100_bn64_v9_2cta_kernel<true, 16>, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_b));
+            cudaFuncSetAttribute(vsqa_sm100_bn64_v10_2cta_kernel<true, 16>, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_b));
             smem_cfg_p16 = true;
         }
-        vsqa_sm100_bn64_v9_2cta_kernel<true, 16><<<grid, 192, smem_b, stream>>>(
+        vsqa_sm100_bn64_v10_2cta_kernel<true, 16><<<grid, 192, smem_b, stream>>>(
             tma_K, tma_V,
             q_fp4.data_ptr<uint8_t>(), q_sf.data_ptr<uint8_t>(),
             k_sf.data_ptr<uint8_t>(), v_sf.data_ptr<uint8_t>(),
@@ -858,9 +882,9 @@ std::vector<torch::Tensor> vsqa_v7_sla_128x64_quant_nvfp4(
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("vsqa_v6_sla_128x64", &open_vsqa_sm100::vsqa_v6_sla_128x64,
-          "Open-VSQA SM100 v9 2-CTA/SM zero-wait_pv2 block-16 tcgen05 attention (BF16 out)");
+          "Open-VSQA SM100 v10 128-reg 2-CTA/SM dual-pipe hybrid block-16 tcgen05 attention (BF16 out)");
     m.def("vsqa_v7_sla_128x64_quant_nvfp4", &open_vsqa_sm100::vsqa_v7_sla_128x64_quant_nvfp4,
-          "Open-VSQA SM100 v9 2-CTA/SM zero-wait_pv2 block-16 tcgen05 attention (fused NVFP4 out)");
+          "Open-VSQA SM100 v10 128-reg 2-CTA/SM dual-pipe hybrid block-16 tcgen05 attention (fused NVFP4 out)");
     m.def("vsqa_v7_sla_128x64_quant_nvfp4_variant", &open_vsqa_sm100::vsqa_v7_sla_128x64_quant_nvfp4_variant,
-          "Open-VSQA SM100 v9 variant selector (0=v9_2cta_p16 default, 1=v9_2cta_p64)");
+          "Open-VSQA SM100 v10 variant selector (0=v10_hyb_p16 default, 1=v10_hyb_p64)");
 }

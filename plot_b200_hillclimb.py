@@ -1,4 +1,4 @@
-"""Plot Open-VSQA SM100 (NVIDIA B200) Hill-Climbing Trajectory (v1 -> v7).
+"""Plot Open-VSQA SM100 (NVIDIA B200) Hill-Climbing Trajectory (v1 -> v10).
 
 Reads docs/b200_sm100_hillclimb_log.json (100% verbatim hardware measurements)
 and outputs publication-grade PNG & PDF figures matching docs/figures/fig1..fig7:
@@ -36,8 +36,8 @@ def main():
         "axes.facecolor": "white",
     })
 
-    fig, axes = plt.subplots(1, 3, figsize=(17.2, 5.25), dpi=300)
-    fig.subplots_adjust(left=0.052, right=0.942, top=0.84, bottom=0.19, wspace=0.25)
+    fig, axes = plt.subplots(1, 3, figsize=(18.4, 5.45), dpi=300)
+    fig.subplots_adjust(left=0.048, right=0.946, top=0.84, bottom=0.19, wspace=0.24)
 
     # =========================================================================
     # PANEL (a): 720p 90% Sparse Attention Hill-Climbing (ms, Lower is Better)
@@ -81,11 +81,12 @@ def main():
             label=f"{best_ver} N(0,1) ({n01_ms:.2f} ms · {n01_tfl:.0f} T)",
         )
     # Reverted negative ablations
+    rev_lbls = ", ".join(iters[i]["version"] for i in rev_idx)
     ax.scatter(
         [xs[i] for i in rev_idx],
         [ms_all[i] for i in rev_idx],
         color="#D55E00", s=72, marker="X", zorder=5, edgecolors="white", linewidths=0.7,
-        label="Reverted ablation (v3, v5)",
+        label=f"Reverted ablation ({rev_lbls})",
     )
 
     # Reference horizontal lines
@@ -101,17 +102,19 @@ def main():
         f"B200 1-CTA ex2+e2m1 SFU floor ({sfu_floor:.2f} ms)", color="#444444", fontsize=7.4,
     )
 
-    # Point annotations (carefully placed for zero overlap)
+    # Point annotations (carefully placed for zero overlap across 11 iterations)
     ann_offsets = {
-        0: (0.0, 1.55, "center"),
-        1: (0.0, -2.35, "center"),
-        2: (0.0, 1.40, "center"),
+        0: (0.0, 1.65, "center"),
+        1: (0.0, -2.45, "center"),
+        2: (0.0, 1.50, "center"),
         3: (-0.05, -2.55, "center"),
-        4: (0.0, 1.40, "center"),
-        5: (0.0, -2.35, "center"),
-        6: (0.12, 2.35, "center"),
-        7: (-0.30, -1.78, "center"),
-        8: (-0.15, 2.95, "center"),
+        4: (0.0, 1.50, "center"),
+        5: (0.0, -2.45, "center"),
+        6: (0.05, 2.35, "center"),
+        7: (-0.25, -2.10, "center"),
+        8: (-0.35, 2.95, "center"),
+        9: (0.15, 2.55, "center"),
+        10: (-0.42, -3.95, "center"),
     }
     for i, it in enumerate(iters):
         dx, dy, ha = ann_offsets.get(i, (0.0, 1.6, "center"))
@@ -120,14 +123,17 @@ def main():
             txt = f"{ms_all[i]:.2f}ms ({tfl_all[i]:.0f}T)\n{it['attn_720p_sp90_n01_p64_ms']:.2f}ms N(0,1)"
         else:
             txt = f"{ms_all[i]:.2f}ms\n({tfl_all[i]:.0f}T)"
-        ax.text(xs[i] + dx, ms_all[i] + dy, txt, fontsize=7.0, fontweight="bold", color=col, ha=ha, va="center")
+        ax.text(
+            xs[i] + dx, ms_all[i] + dy, txt, fontsize=6.6, fontweight="bold", color=col, ha=ha, va="center",
+            bbox=dict(boxstyle="round,pad=0.14", facecolor="white", edgecolor="none", alpha=0.88) if it["status"] == "best" else None,
+        )
 
     ax.set_title(f"(a) B200 720p 90% Sparse Attention (v1→{best_ver})", fontsize=10.8, fontweight="bold", pad=10)
     ax.set_ylabel("Latency (ms, L2-flushed · Lower is Better)", fontsize=9.5)
     ax.set_xticks(xs)
-    ax.set_xticklabels(labels, fontsize=7.1)
-    ax.set_ylim(4.8, 33.5)
-    ax.set_xlim(-0.55, len(iters) - 0.15)
+    ax.set_xticklabels(labels, fontsize=6.5)
+    ax.set_ylim(3.9, 33.8)
+    ax.set_xlim(-0.6, len(iters) - 0.15)
     ax.grid(axis="y", ls="--", alpha=0.35)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -213,13 +219,13 @@ def main():
     dn_tfl = [it["attn_720p_dense_p64_tflops"] for it in kept_iters]
     regs   = [it["regs_p64"] for it in kept_iters]
 
-    w = 0.34
+    w = 0.36
     b1 = ax.bar(kx - w / 2, sp_tfl, width=w, color="#0072B2", edgecolor="#222222", lw=0.7, label="720p 90% Sparse (TFLOPS)")
     b2 = ax.bar(kx + w / 2, dn_tfl, width=w, color="#009E73", edgecolor="#222222", lw=0.7, label="720p Dense (TFLOPS)")
     for rect, val in zip(b1, sp_tfl):
-        ax.text(rect.get_x() + rect.get_width() / 2, val + 18, f"{val:.0f}", ha="center", va="bottom", fontsize=7.3, fontweight="bold", color="#004C7A")
+        ax.text(rect.get_x() + rect.get_width() / 2 - 0.03, val + 18, f"{val:.0f}", ha="center", va="bottom", fontsize=6.6, fontweight="bold", color="#004C7A")
     for rect, val in zip(b2, dn_tfl):
-        ax.text(rect.get_x() + rect.get_width() / 2, val + 18, f"{val:.0f}", ha="center", va="bottom", fontsize=7.3, fontweight="bold", color="#00664B")
+        ax.text(rect.get_x() + rect.get_width() / 2 + 0.03, val + 18, f"{val:.0f}", ha="center", va="bottom", fontsize=6.6, fontweight="bold", color="#00664B")
 
     ax.axhline(1000.0, color="#666666", ls=":", lw=1.2)
     ax.text(1.7, 1028, "1.0 PFLOPS", fontsize=7.6, color="#444444", fontweight="bold", ha="center")
@@ -231,11 +237,12 @@ def main():
     ax2.plot(kx, regs, color="#D55E00", lw=2.3, marker="o", ms=6.2, markeredgecolor="white", markeredgewidth=0.9, label="Registers / thread (0 B spills)", zorder=5)
     reg_offsets = [
         (0.0, 18),
-        (0.0, -25),
+        (0.0, 22),
         (0.0, -22),
         (0.0, -22),
         (0.0, -22),
         (0.0, -22),
+        (0.0, 22),
         (0.0, -22),
     ]
     for i, r in enumerate(regs):
@@ -263,12 +270,13 @@ def main():
     ax.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=7.0, frameon=True, framealpha=0.92, edgecolor="#CCCCCC")
 
     best_dn_pflops = best_it["attn_720p_dense_p64_tflops"] / 1000.0
+    n01_str = f" ({best_it['attn_720p_sp90_n01_p64_ms']:.2f} ms N(0,1))" if best_it.get("attn_720p_sp90_n01_p64_ms") else ""
     fig.suptitle(
         f"Open-VSQA SM100 (NVIDIA B200) tcgen05 Kernel Hill-Climbing: "
-        f"{iters[0]['attn_720p_sp90_p64_ms']:.2f} → {best_it['attn_720p_sp90_p64_ms']:.2f} ms · "
+        f"{iters[0]['attn_720p_sp90_p64_ms']:.2f} → {best_it['attn_720p_sp90_p64_ms']:.2f} ms{n01_str} · "
         f"{best_dn_pflops:.2f} PFLOPS Dense · "
         f"{best_it['e2e_720p_3step_warm_best_s']:.2f} s 720p 3-Step E2E ({best_it['e2e_720p_3step_rt_factor']:.2f}× RT)",
-        fontsize=11.6, fontweight="bold", y=0.955,
+        fontsize=11.4, fontweight="bold", y=0.955,
     )
 
     OUT_PNG.parent.mkdir(parents=True, exist_ok=True)

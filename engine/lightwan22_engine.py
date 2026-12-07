@@ -247,12 +247,16 @@ class LightWan22Block:
             t0 = _rec()
             # Drop redundant `* sm_scale` before topk (positive constant doesn't change topk indices!)
             sc = torch.bmm(q_pool, k_pool_centered.transpose(-2, -1))
-            _, topk_idx = torch.topk(sc, k=topk_k64, dim=-1, sorted=False)
+            if hasattr(dit_ops_mod, "fast_topk_bf16_i32") and sc.dtype == torch.bfloat16 and sc.size(-1) <= 16384:
+                topk_idx_i32 = dit_ops_mod.fast_topk_bf16_i32(sc, topk_k64)
+            else:
+                _, topk_idx = torch.topk(sc, k=topk_k64, dim=-1, sorted=False)
+                topk_idx_i32 = topk_idx.to(torch.int32)
             o_fp4, o_sf = vsqa_mod.vsqa_v7_sla_128x64_quant_nvfp4_variant(
                 q_fp4, q_sf, k_fp4, k_sf, v_fp4, v_sf, v_mean,
-                topk_idx.to(torch.int32), sm_scale, self.sa_o.igs, vsqa_variant
+                topk_idx_i32, sm_scale, self.sa_o.igs, vsqa_variant
             )
-            del qkv_raw, q_fp4, q_sf, q_pool, k_fp4, k_sf, k_pool_centered, v_fp4, v_sf, v_mean, sc, topk_idx
+            del qkv_raw, q_fp4, q_sf, q_pool, k_fp4, k_sf, k_pool_centered, v_fp4, v_sf, v_mean, sc, topk_idx_i32
             _acc("sa_vsqa_ms", t0)
             t0 = _rec()
         elif attn_mode == "sparse_bf16":

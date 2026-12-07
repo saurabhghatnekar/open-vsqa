@@ -82,7 +82,7 @@ def run_b200_benchmark():
     props = torch.cuda.get_device_properties(0)
     print(f"GPU: {props.name} (sm_{props.major}{props.minor}, {props.multi_processor_count} SMs)", flush=True)
 
-    build_root = "/cache/compiled_sm100_v9"
+    build_root = "/cache/compiled_sm100_v10"
 
     def _load_sm100(name: str, src_path: str, ldflags=None):
         bdir = os.path.join(build_root, name)
@@ -105,8 +105,8 @@ def run_b200_benchmark():
             verbose=True,
         )
 
-    vsqa_mod = _load_sm100("open_vsqa_sm100_v9", "/app/kernels/vsqa_sm100.cu", ldflags=["-lcuda"])
-    dit_ops_mod = _load_sm100("dit_ops_sm100_v1", "/app/kernels/dit_ops_sm120.cu")
+    vsqa_mod = _load_sm100("open_vsqa_sm100_v10", "/app/kernels/vsqa_sm100.cu", ldflags=["-lcuda"])
+    dit_ops_mod = _load_sm100("dit_ops_sm100_v2", "/app/kernels/dit_ops_sm120.cu")
     vol.commit()
 
     # ------------------------------------------------------------------
@@ -206,8 +206,8 @@ def run_b200_benchmark():
         out_res = {"label": label, "H": H, "N": N, "sparsity": sparsity, "topk_k64": topk, "sf_byte": hex(sf_byte)}
         flops = 4.0 * H * num_q128 * 128 * (topk * 64) * 128
         for name, variant in [
-            ("v9_2cta_p16", 0),
-            ("v9_2cta_p64", 1),
+            ("v10_hyb_p16", 0),
+            ("v10_hyb_p64", 1),
         ]:
             for _ in range(3):
                 _ = vsqa_mod.vsqa_v7_sla_128x64_quant_nvfp4_variant(qf, qs, kf, ks, vf, vs, vm, idx, sm_scale, 1.0, variant)
@@ -255,7 +255,7 @@ def run_b200_benchmark():
     )
 
     best_var = 0
-    best_name = "v9_2cta_p16"
+    best_name = "v10_hyb_p16"
     best_attn_ms = mb_720p_90[best_name]["ms"]
     print(f"[B200 WINNER] Using {best_name} (variant={best_var}, {best_attn_ms:.3f} ms sf1.0 / {mb_720p_90_n01[best_name]['ms']:.3f} ms N01) for E2E!", flush=True)
 
@@ -271,7 +271,12 @@ def run_b200_benchmark():
         e2e_v7_3step.append(m)
         if i == 0:
             frames_v7 = fr
-        print(f"[B200 720p 3-step v9 #{i+1}] E2E={m['e2e_s']:.3f}s (DiT={m['dit_total_s']:.3f}s, TAEHV={m['taehv_s']:.3f}s, text={m['text_and_kv_s']:.3f}s)", flush=True)
+        print(f"[B200 720p 3-step v10 p16 #{i+1}] E2E={m['e2e_s']:.3f}s (DiT={m['dit_total_s']:.3f}s, TAEHV={m['taehv_s']:.3f}s, text={m['text_and_kv_s']:.3f}s)", flush=True)
+
+    # Also measure variant=1 (v10_hyb_p64) E2E for direct comparison!
+    _, _ = engine.generate("warmup", resolution="720p", num_steps=3, sparsity=0.90, seed=1, attn_mode="vsqa", vsqa_variant=1)
+    _, m_p64_3 = engine.generate(prompt, resolution="720p", num_steps=3, sparsity=0.90, seed=42, attn_mode="vsqa", vsqa_variant=1)
+    print(f"[B200 720p 3-step v10 p64] E2E={m_p64_3['e2e_s']:.3f}s (DiT={m_p64_3['dit_total_s']:.3f}s, TAEHV={m_p64_3['taehv_s']:.3f}s, text={m_p64_3['text_and_kv_s']:.3f}s)", flush=True)
 
     # Profile stage breakdown on 720p 3-step!
     _, m_prof = engine.generate(prompt, resolution="720p", num_steps=3, sparsity=0.90, seed=42, attn_mode="vsqa", vsqa_variant=best_var, profile_stages=True)
@@ -280,11 +285,11 @@ def run_b200_benchmark():
     # Also test 720p 4-step & 480p 4-step on B200!
     _, m_720p_4 = engine.generate(prompt, resolution="720p", num_steps=4, sparsity=0.90, seed=42, attn_mode="vsqa", vsqa_variant=best_var)
     _, m_720p_4 = engine.generate(prompt, resolution="720p", num_steps=4, sparsity=0.90, seed=42, attn_mode="vsqa", vsqa_variant=best_var)
-    print(f"[B200 720p 4-step v9] E2E={m_720p_4['e2e_s']:.3f}s (DiT={m_720p_4['dit_total_s']:.3f}s)", flush=True)
+    print(f"[B200 720p 4-step v10] E2E={m_720p_4['e2e_s']:.3f}s (DiT={m_720p_4['dit_total_s']:.3f}s)", flush=True)
 
     _, m_480p_4 = engine.generate(prompt, resolution="480p", num_steps=4, sparsity=0.90, seed=42, attn_mode="vsqa", vsqa_variant=best_var)
     _, m_480p_4 = engine.generate(prompt, resolution="480p", num_steps=4, sparsity=0.90, seed=42, attn_mode="vsqa", vsqa_variant=best_var)
-    print(f"[B200 480p 4-step v9] E2E={m_480p_4['e2e_s']:.3f}s (DiT={m_480p_4['dit_total_s']:.3f}s)", flush=True)
+    print(f"[B200 480p 4-step v10] E2E={m_480p_4['e2e_s']:.3f}s (DiT={m_480p_4['dit_total_s']:.3f}s)", flush=True)
 
     # Also test CUDA Graph capture on B200 720p 3-step (bonus E2E check!)
     e2e_cg_3step = None
@@ -293,7 +298,7 @@ def run_b200_benchmark():
             _, _ = engine.generate("warmup", resolution="720p", num_steps=3, sparsity=0.90, seed=1, attn_mode="vsqa", vsqa_variant=best_var, use_cuda_graph=True)
         _, m_cg = engine.generate(prompt, resolution="720p", num_steps=3, sparsity=0.90, seed=42, attn_mode="vsqa", vsqa_variant=best_var, use_cuda_graph=True)
         e2e_cg_3step = m_cg
-        print(f"[B200 720p 3-step v9 CUDA Graph] E2E={m_cg['e2e_s']:.3f}s (DiT={m_cg['dit_total_s']:.3f}s)", flush=True)
+        print(f"[B200 720p 3-step v10 CUDA Graph] E2E={m_cg['e2e_s']:.3f}s (DiT={m_cg['dit_total_s']:.3f}s)", flush=True)
     except Exception as exc:
         print(f"[B200 CUDA Graph skipped] {exc}", flush=True)
 
@@ -348,6 +353,7 @@ def run_b200_benchmark():
         },
         "e2e_720p_3step_v7": e2e_v7_3step,
         "e2e_720p_3step_v7_median_s": round(sorted(m["e2e_s"] for m in e2e_v7_3step)[len(e2e_v7_3step) // 2], 3),
+        "e2e_720p_3step_v10_p64": m_p64_3,
         "e2e_720p_3step_cuda_graph": e2e_cg_3step,
         "e2e_720p_3step_profile": m_prof.get("stage_breakdown_ms"),
         "e2e_720p_4step_v7": m_720p_4,
